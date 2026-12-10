@@ -456,25 +456,165 @@ def _reverb(frames: np.ndarray, params: Params, sr: int,
     return frames + wet
 
 
-def apply_audio_fx(pcm: np.ndarray, params: Params) -> np.ndarray:
-    """Эффекты «педали» над PCM до mp3: дисторшн → дилей → реверб.
+def _equalizer(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
+    """6-полосный эквалайзер на FFT: усиление в дБ на каждой полосе.
 
-    Сигнал в этом проекте — сами пиксели, поэтому эффекты меняют
-    тон/яркость, размазывают и повторяют фрагменты. Длина сохраняется,
-    чтобы не сбить соответствие кадру.
+    Полосы заданы «музыкально» (60, 170, 400, 1к, 3к, 8к Гц). Кривая
+    усиления интерполируется по логарифму частоты и умножается на спектр —
+    так получается плавный тембр без щелчков и без разрывов между полосами.
     """
-    if not (params.fx_distortion or params.fx_delay or params.fx_reverb):
+    gains = np.array([params.eq_60, params.eq_170, params.eq_400,
+                      params.eq_1000, params.eq_3000, params.eq_8000],
+                     dtype=np.float32)
+    if not np.any(np.abs(gains) > 0.01):
+        return frames
+    centers = np.array([60.0, 170.0, 400.0, 1000.0, 3000.0, 8000.0])
+    n = frames.shape[0]
+    spec = np.fft.rfft(frames, axis=0)
+    freqs = np.fft.rfftfreq(n, d=1.0 / sr)
+    # усиление в дБ → по логарифмической оси частот
+    with np.errstate(divide="ignore"):
+        log_f = np.log2(freqs + 1.0)
+        log_c = np.log2(centers)
+    curve_db = np.interp(log_f, log_c, gains, left=gains[0], right=gains[-1])
+    boost = np.power(10.0, curve_db / 20.0).astype(np.float32)
+    spec *= boost[:, None]
+    return np.fft.irfft(spec, n=n, axis=0).astype(np.float32)
+
+
+def _compressor(frames: np.ndarray, params: Params) -> np.ndarray:
+    """Простой компрессор: тихое подтягивает, громкое прижимает.
+
+    Порог задан в процентах от пика, сила — глубина, с которой сигнал выше
+    порога прижимается к нему. В картинке это выравнивает контраст и
+    «вытягивает» детали в тенях.
+    """
+    strength = params.fx_comp / 100.0
+    thr = max(0.02, params.fx_comp_threshold / 100.0) * 0.9
+    # мягкое ограничение через tanh-подобную кривую, взвешенное по силе
+    head = max(1e-4, 1.0 - thr)
+    excess = np.maximum(np.abs(frames) - thr, 0.0)
+    compressed = np.sign(frames) * (thr + head * np.tanh(excess / head))
+    return frames * (1.0 - strength) + compressed * strength
+
+
+def _pitch_shift(frames: np.ndarray, params: Params,
+                 row_len: int = 0) -> np.ndarray:
+    """Сдвиг высоты тона: каждая строка потока пересэмплируется по X.
+
+    Для звука питч — это частота; для потока пикселей частота — это то, как
+    быстро меняется сигнал вдоль строки. Поэтому сдвиг на полутоны задаёт
+    коэффициент 2^(полутона/12), которым строка растягивается или сжимается:
+    октава вверх — содержимое строки ужимается вдвое и повторяется дважды,
+    октава вниз — растягивается, кадр «зумится» по горизонтали.
+
+    Пиксели читаются как байты, поэтому дробный коэффициент дополнительно
+    смешивает соседние значения — цвет начинает «плыть», как у настоящего
+    расстроенного сигнала. Длина строки и кадра сохраняется точно: индексы
+    берутся по модулю строки, никакого сдвига накопить нельзя.
+
+    row_len — длина строки потока в сэмплах одного канала. Если она не
+    известна (крошечный кадр), питч работает по всему сигналу как по одной
+    длинной строке.
+    """
+    ratio = 2.0 ** (params.fx_pitch / 12.0)
+    n, ch = frames.shape
+    span = row_len if 1 < row_len <= n else n
+    rows = n // span
+    usable = rows * span
+    if rows < 1 or abs(ratio - 1.0) < 1e-6:
+        return frames
+
+    body = frames[:usable].reshape(rows, span, ch)
+
+    # позиция источника вдоль строки; по модулю — чтобы не выйти за строку
+    idx = (np.arange(span, dtype=np.float64) * ratio) % span
+    base = np.floor(idx).astype(np.int64)
+    frac = (idx - base).astype(np.float32)[:, None]
+    nxt = (base + 1) % span
+
+    out = body[:, base, :] * (1.0 - frac) + body[:, nxt, :] * frac
+    result = frames.copy()
+    result[:usable] = out.reshape(usable, ch)
+    return result
+
+
+def _chorus(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
+    """Хорус: сигнал смешивается с копиями, плавающими по времени (LFO).
+
+    Даёт «удвоение» контуров и лёгкое дрожание — как расстроенный магнитофон.
+    """
+    amount = params.fx_chorus / 100.0
+    rate = 0.2 + params.fx_chorus_rate / 100.0 * 5.0   # Гц
+    n, ch = frames.shape
+    t = np.arange(n, dtype=np.float32) / sr
+    base = max(2, int(sr * 0.012))
+    depth = max(1, int(sr * 0.006))
+    out = frames.copy()
+    taps = 2
+    for k in range(1, taps + 1):
+        lfo = np.sin(2.0 * np.pi * rate * t * k + k) * depth
+        for c in range(ch):
+            delay = base * k + lfo
+            pos_src = np.arange(n, dtype=np.float64) - delay
+            idx = np.clip(pos_src, 0, n - 1)
+            wet = np.interp(idx, np.arange(n, dtype=np.float64),
+                            frames[:, c]).astype(np.float32)
+            out[:, c] += wet * (amount / taps * 0.7)
+    return out
+
+
+def _ring_mod(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
+    """Ринг-модуляция: сигнал умножается на синус несущей.
+
+    В звуке это «металл» и инопланетные тона; в картинке — интерференция
+    полосами и появление цветовых сдвигов.
+    """
+    depth = params.fx_ring / 100.0
+    freq = max(1.0, params.fx_ring_freq)
+    n = frames.shape[0]
+    t = np.arange(n, dtype=np.float32) / sr
+    carrier = np.sin(2.0 * np.pi * freq * t)[:, None]
+    return frames * (1.0 - depth) + frames * carrier * depth
+
+
+def apply_audio_fx(pcm: np.ndarray, params: Params,
+                   row_len: int = 0) -> np.ndarray:
+    """Цепочка эффектов над PCM до mp3.
+
+    Порядок как в реальной педалборде: EQ → компрессор → питч → дисторшн →
+    хорус → ринг → дилей → реверб. Длина всегда сохраняется, чтобы сигнал
+    остался выровнен с картинкой. row_len — длина строки пикселей в потоке,
+    в сэмплах одного канала: по ней питч растягивает сигнал построчно.
+    """
+    active = (params.fx_distortion or params.fx_delay or params.fx_reverb
+              or params.fx_pitch or params.fx_comp or params.fx_chorus
+              or params.fx_ring or any((params.eq_60, params.eq_170,
+                                        params.eq_400, params.eq_1000,
+                                        params.eq_3000, params.eq_8000)))
+    if not active:
         return pcm
     sr = params.sample_rate
     ch = params.channels
     x = pcm.astype(np.float32) / 32768.0
     frames = x.reshape(-1, ch) if ch > 1 else x.reshape(-1, 1)
 
+    if any((params.eq_60, params.eq_170, params.eq_400, params.eq_1000,
+            params.eq_3000, params.eq_8000)):
+        frames = _equalizer(frames, params, sr)
+    if params.fx_comp > 0:
+        frames = _compressor(frames, params)
+    if abs(params.fx_pitch) > 0.01:
+        frames = _pitch_shift(frames, params, row_len)
     if params.fx_distortion > 0:
         a = params.fx_distortion / 100.0
         drive = 1.0 + a * 9.0
         driven = np.tanh(frames * drive)
         frames = frames * (1.0 - a) + driven * a
+    if params.fx_chorus > 0:
+        frames = _chorus(frames, params, sr)
+    if params.fx_ring > 0:
+        frames = _ring_mod(frames, params, sr)
     if params.fx_delay > 0:
         frames = _delay_line(frames, params, sr)
     if params.fx_reverb > 0:
@@ -485,15 +625,45 @@ def apply_audio_fx(pcm: np.ndarray, params: Params) -> np.ndarray:
     return np.rint(y * 32767.0).astype(np.int16)
 
 
+def _row_frames(layout: str, shape: tuple, params: Params) -> int:
+    """Длина строки потока в сэмплах одного канала (или 0, если не знаем).
+
+    Нужна питчу: он пересэмплирует сигнал построчно, и без правильной длины
+    строки эффект развалил бы кадр на горизонтальную гребёнку.
+    """
+    if layout == "blocks":
+        if len(shape) < 7:
+            return 0
+        _, _oh, _ow, c, side = shape[:5]
+        row_bytes = side * c
+    elif layout == "columns":
+        h, _w, c = shape
+        row_bytes = h * c
+    elif layout == "planar":
+        _h, w, _c = shape
+        row_bytes = w
+    else:
+        _h, w, c = shape
+        row_bytes = w * c
+    per_sample = 1 if params.mode == "value" else 2
+    denom = params.channels * per_sample
+    return row_bytes // denom if denom else 0
+
+
 def mp3_roundtrip(pcm: np.ndarray, params: Params, tmpdir: Path,
                   pass_no: int, cancel: threading.Event | None,
-                  progress=None, stats: dict | None = None) -> tuple[np.ndarray, list[str]]:
+                  progress=None, stats: dict | None = None,
+                  row_frames: int = 0) -> tuple[np.ndarray, list[str]]:
     warnings: list[str] = []
     data = pcm.copy()
     rng = np.random.default_rng(params.seed + pass_no)
 
-    if params.fx_distortion or params.fx_delay or params.fx_reverb:
-        data = apply_audio_fx(data, params)
+    if (params.fx_distortion or params.fx_delay or params.fx_reverb
+            or params.fx_pitch or params.fx_comp or params.fx_chorus
+            or params.fx_ring or params.eq_60 or params.eq_170
+            or params.eq_400 or params.eq_1000 or params.eq_3000
+            or params.eq_8000):
+        data = apply_audio_fx(data, params, row_frames)
 
     if params.noise > 0:
         sigma = params.noise * 256.0
@@ -596,6 +766,7 @@ def run_pipeline(rgb: np.ndarray, params: Params,
 
     flat, shape = to_stream_bytes(work, params.layout, params.block_side)
     expected = flat.size
+    row_frames = _row_frames(params.layout, shape, params)
 
     with ffmpeg.make_tempdir() as td:
         tmp = Path(td)
@@ -607,7 +778,7 @@ def run_pipeline(rgb: np.ndarray, params: Params,
             if progress:
                 progress(f"MP3-проход {i + 1} из {params.passes}")
             decoded, warns = mp3_roundtrip(pcm, params, tmp, i, cancel,
-                                           progress, stats)
+                                           progress, stats, row_frames)
             decoded, warn = _fit_length(decoded, expected_pcm)
             if warn:
                 warns.append(warn)
@@ -675,7 +846,7 @@ def _encode_per_channel(rgb: np.ndarray, params: Params,
         pcm = bytes_to_pcm(flat, sub)
         with ffmpeg.make_tempdir() as td:
             dec, warns = mp3_roundtrip(pcm, sub, Path(td), idx, cancel,
-                                       progress, stats)
+                                       progress, stats, w)
         dec, _warn = _fit_length(dec, pcm.size)
         warnings.extend(warns)
         out[..., idx] = pcm_to_bytes(dec, flat.size, sub).reshape(h, w)

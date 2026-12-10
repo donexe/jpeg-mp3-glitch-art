@@ -69,6 +69,20 @@ class Params:
     fx_delay_feedback: float = 40.0  # повторы эха, 0-90 %
     fx_reverb: float = 0.0         # уровень реверба, 0-100 %
     fx_reverb_size: float = 45.0   # длина/густота реверба, 0-100 %
+    fx_pitch: float = 0.0          # сдвиг высоты, полутона (-24..24)
+    fx_comp: float = 0.0           # сила компрессии, 0-100 %
+    fx_comp_threshold: float = 50.0  # порог компрессора, 0-100 %
+    fx_chorus: float = 0.0         # уровень хоруса, 0-100 %
+    fx_chorus_rate: float = 30.0   # скорость LFO хоруса, 0-100 %
+    fx_ring: float = 0.0           # глубина ринг-модуляции, 0-100 %
+    fx_ring_freq: float = 55.0     # частота несущей, Гц
+    # --- эквалайзер (6 полос, усиление в дБ, -18..18)
+    eq_60: float = 0.0
+    eq_170: float = 0.0
+    eq_400: float = 0.0
+    eq_1000: float = 0.0
+    eq_3000: float = 0.0
+    eq_8000: float = 0.0
     # --- геометрия после кодека
     shift: float = 0.0        # сдвиг блока строк, % ширины
     block: float = 2.0        # высота блока строк, % высоты
@@ -122,6 +136,19 @@ class Params:
             fx_delay_feedback=_clamp(self.fx_delay_feedback, 0.0, 90.0),
             fx_reverb=_clamp(self.fx_reverb, 0.0, 100.0),
             fx_reverb_size=_clamp(self.fx_reverb_size, 0.0, 100.0),
+            fx_pitch=_clamp(self.fx_pitch, -24.0, 24.0),
+            fx_comp=_clamp(self.fx_comp, 0.0, 100.0),
+            fx_comp_threshold=_clamp(self.fx_comp_threshold, 0.0, 100.0),
+            fx_chorus=_clamp(self.fx_chorus, 0.0, 100.0),
+            fx_chorus_rate=_clamp(self.fx_chorus_rate, 0.0, 100.0),
+            fx_ring=_clamp(self.fx_ring, 0.0, 100.0),
+            fx_ring_freq=_clamp(self.fx_ring_freq, 1.0, 2000.0),
+            eq_60=_clamp(self.eq_60, -18.0, 18.0),
+            eq_170=_clamp(self.eq_170, -18.0, 18.0),
+            eq_400=_clamp(self.eq_400, -18.0, 18.0),
+            eq_1000=_clamp(self.eq_1000, -18.0, 18.0),
+            eq_3000=_clamp(self.eq_3000, -18.0, 18.0),
+            eq_8000=_clamp(self.eq_8000, -18.0, 18.0),
             shift=_clamp(self.shift, -100.0, 100.0),
             block=_clamp(self.block, 0.05, 100.0),
             jitter=_clamp(self.jitter, 0.0, 50.0),
@@ -259,4 +286,29 @@ PRESETS: dict[str, dict] = {
                         noise=8.0, gain=1.0, stream_cut=0.0, passes=2,
                         jpeg_quality=80, jpeg_subsampling=2, jpeg_passes=2,
                         crush_bits=5, corrupt=0.4, sort_amount=40.0),
+
+    # ============ аудио-эффекты ============
+    # --- октава вверх: содержимое строки ужимается вдвое и повторяется ---
+    "Октава вверх": dict(bitrate=96, sample_rate=44100, layout="planar",
+                         fx_pitch=12.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- октава вниз: строка растягивается вдвое, кадр «зумится» ---
+    "Октава вниз": dict(bitrate=96, sample_rate=44100, layout="planar",
+                        fx_pitch=-12.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- низ поднят, верх срезан: цвет уплотняется в пятна ---
+    "Бас-буст": dict(bitrate=80, sample_rate=44100, layout="planar",
+                     eq_60=15.0, eq_170=12.0, eq_3000=-9.0, eq_8000=-12.0,
+                     jpeg_quality=90, jpeg_subsampling=0),
+    # --- верх поднят: контуры дребезжат, цвет уходит в звон ---
+    "Верх-буст": dict(bitrate=80, sample_rate=44100, layout="planar",
+                      eq_170=-10.0, eq_3000=14.0, eq_8000=16.0,
+                      jpeg_quality=90, jpeg_subsampling=0),
+    # --- ринг-модуляция: интерференция полосами, «металл» ---
+    "Металл": dict(bitrate=96, sample_rate=44100, layout="planar",
+                   fx_ring=45.0, fx_ring_freq=40.0, fx_chorus=25.0,
+                   jpeg_quality=92, jpeg_subsampling=0),
+    # --- компрессор + дисторшн: плотный контраст, как печатный оттиск ---
+    "Плотный тон": dict(bitrate=96, sample_rate=44100, layout="planar",
+                        fx_comp=90.0, fx_comp_threshold=35.0,
+                        fx_distortion=45.0, jpeg_quality=90,
+                        jpeg_subsampling=0),
 }

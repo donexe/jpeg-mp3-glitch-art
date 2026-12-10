@@ -533,6 +533,20 @@ class App(tk.Tk):
         self.v_fx_delay_fb = tk.DoubleVar(value=p.fx_delay_feedback)
         self.v_fx_reverb = tk.DoubleVar(value=p.fx_reverb)
         self.v_fx_reverb_size = tk.DoubleVar(value=p.fx_reverb_size)
+        self.v_fx_pitch = tk.DoubleVar(value=p.fx_pitch)
+        self.v_fx_comp = tk.DoubleVar(value=p.fx_comp)
+        self.v_fx_comp_thr = tk.DoubleVar(value=p.fx_comp_threshold)
+        self.v_fx_chorus = tk.DoubleVar(value=p.fx_chorus)
+        self.v_fx_chorus_rate = tk.DoubleVar(value=p.fx_chorus_rate)
+        self.v_fx_ring = tk.DoubleVar(value=p.fx_ring)
+        self.v_fx_ring_freq = tk.DoubleVar(value=p.fx_ring_freq)
+        # эквалайзер, 6 полос (дБ)
+        self.v_eq_60 = tk.DoubleVar(value=p.eq_60)
+        self.v_eq_170 = tk.DoubleVar(value=p.eq_170)
+        self.v_eq_400 = tk.DoubleVar(value=p.eq_400)
+        self.v_eq_1000 = tk.DoubleVar(value=p.eq_1000)
+        self.v_eq_3000 = tk.DoubleVar(value=p.eq_3000)
+        self.v_eq_8000 = tk.DoubleVar(value=p.eq_8000)
         # геометрия
         self.v_shift = tk.DoubleVar(value=p.shift)
         self.v_block = tk.DoubleVar(value=p.block)
@@ -572,6 +586,10 @@ class App(tk.Tk):
             self.v_blend, self.v_seed, self.v_jq, self.v_jpasses, self.v_vbrq,
             self.v_fx_dist, self.v_fx_delay, self.v_fx_delay_time,
             self.v_fx_delay_fb, self.v_fx_reverb, self.v_fx_reverb_size,
+            self.v_fx_pitch, self.v_fx_comp, self.v_fx_comp_thr,
+            self.v_fx_chorus, self.v_fx_chorus_rate, self.v_fx_ring,
+            self.v_fx_ring_freq, self.v_eq_60, self.v_eq_170, self.v_eq_400,
+            self.v_eq_1000, self.v_eq_3000, self.v_eq_8000,
         )
         for var in self._numeric_vars:
             var.trace_add("write", lambda *_: self._on_param())
@@ -754,6 +772,53 @@ class App(tk.Tk):
         self._slider(b, "Размер реверба, %", self.v_fx_reverb_size, 0, 100, 1,
                      key="fx_reverb_size")
 
+        b = self._section(parent, "Питч и компрессор", subtitle="до кодека",
+                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
+        tk.Label(b, text="Питч меняет «высоту» сигнала из пикселей — а значит "
+                         "масштаб и частоту цветовых переходов.",
+                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
+                 justify="left", anchor="w").pack(fill="x", padx=16, pady=(4, 0))
+        self._slider(b, "Питч, полутона", self.v_fx_pitch, -24, 24, 1,
+                     hint="±12 — октава. Минус — ниже, плюс — выше",
+                     key="fx_pitch")
+        self._slider(b, "Компрессия, %", self.v_fx_comp, 0, 100, 1,
+                     hint="Прижимает громкое, подтягивает тихое — ровнее тон",
+                     key="fx_comp")
+        self._slider(b, "Порог компрессора, %", self.v_fx_comp_thr, 0, 100, 1,
+                     hint="Ниже порог — сильнее прижимает", key="fx_comp_thr")
+
+        b = self._section(parent, "Эквалайзер", subtitle="6 полос, до кодека",
+                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
+        tk.Label(b, text="Усиление в дБ на полосе. Плюс — подчёркивает "
+                         "частоту, минус — убирает. Крайние полосы сильнее "
+                         "всего меняют картинку.",
+                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
+                 justify="left", anchor="w").pack(fill="x", padx=16, pady=(4, 0))
+        self._slider(b, "60 Гц", self.v_eq_60, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "170 Гц", self.v_eq_170, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "400 Гц", self.v_eq_400, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "1 кГц", self.v_eq_1000, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "3 кГц", self.v_eq_3000, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "8 кГц", self.v_eq_8000, -18, 18, 1, fmt="{:+.0f} дБ")
+
+        b = self._section(parent, "Хорус и ринг", subtitle="до кодека",
+                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
+        tk.Label(b, text="Хорус «удваивает» контуры с плавающей задержкой. "
+                         "Ринг-модуляция умножает сигнал на несущую — "
+                         "интерференция полосами.",
+                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
+                 justify="left", anchor="w").pack(fill="x", padx=16, pady=(4, 0))
+        self._slider(b, "Хорус, %", self.v_fx_chorus, 0, 100, 1,
+                     hint="Дрожание и двоение линий", key="fx_chorus")
+        self._slider(b, "Скорость хоруса, %", self.v_fx_chorus_rate, 0, 100, 1,
+                     key="fx_chorus_rate")
+        self._slider(b, "Ринг-модуляция, %", self.v_fx_ring, 0, 100, 1,
+                     hint="Металлический тон и цветовые искажения",
+                     key="fx_ring")
+        self._slider(b, "Несущая, Гц", self.v_fx_ring_freq, 1, 500, 1,
+                     hint="Низкие частоты — широкие полосы, высокие — рябь",
+                     key="fx_ring_freq")
+
         b = self._section(parent, "Раскладка пикселей", subtitle="до кодека",
                           open=True).body
         self._combo(b, "Режим", self.v_mode, list(MODES.values()))
@@ -928,6 +993,19 @@ class App(tk.Tk):
             fx_delay_feedback=float(self.v_fx_delay_fb.get()),
             fx_reverb=float(self.v_fx_reverb.get()),
             fx_reverb_size=float(self.v_fx_reverb_size.get()),
+            fx_pitch=float(self.v_fx_pitch.get()),
+            fx_comp=float(self.v_fx_comp.get()),
+            fx_comp_threshold=float(self.v_fx_comp_thr.get()),
+            fx_chorus=float(self.v_fx_chorus.get()),
+            fx_chorus_rate=float(self.v_fx_chorus_rate.get()),
+            fx_ring=float(self.v_fx_ring.get()),
+            fx_ring_freq=float(self.v_fx_ring_freq.get()),
+            eq_60=float(self.v_eq_60.get()),
+            eq_170=float(self.v_eq_170.get()),
+            eq_400=float(self.v_eq_400.get()),
+            eq_1000=float(self.v_eq_1000.get()),
+            eq_3000=float(self.v_eq_3000.get()),
+            eq_8000=float(self.v_eq_8000.get()),
             shift=float(self.v_shift.get()),
             block=float(self.v_block.get()),
             jitter=float(self.v_jitter.get()),
@@ -979,6 +1057,19 @@ class App(tk.Tk):
             self.v_fx_delay_fb.set(p.fx_delay_feedback)
             self.v_fx_reverb.set(p.fx_reverb)
             self.v_fx_reverb_size.set(p.fx_reverb_size)
+            self.v_fx_pitch.set(p.fx_pitch)
+            self.v_fx_comp.set(p.fx_comp)
+            self.v_fx_comp_thr.set(p.fx_comp_threshold)
+            self.v_fx_chorus.set(p.fx_chorus)
+            self.v_fx_chorus_rate.set(p.fx_chorus_rate)
+            self.v_fx_ring.set(p.fx_ring)
+            self.v_fx_ring_freq.set(p.fx_ring_freq)
+            self.v_eq_60.set(p.eq_60)
+            self.v_eq_170.set(p.eq_170)
+            self.v_eq_400.set(p.eq_400)
+            self.v_eq_1000.set(p.eq_1000)
+            self.v_eq_3000.set(p.eq_3000)
+            self.v_eq_8000.set(p.eq_8000)
             self.v_shift.set(p.shift)
             self.v_block.set(p.block)
             self.v_jitter.set(p.jitter)
@@ -1151,6 +1242,9 @@ class App(tk.Tk):
             ("fx_delay_time", lambda: self.v_fx_delay.get() > 0.001),
             ("fx_delay_fb", lambda: self.v_fx_delay.get() > 0.001),
             ("fx_reverb_size", lambda: self.v_fx_reverb.get() > 0.001),
+            ("fx_comp_thr", lambda: self.v_fx_comp.get() > 0.001),
+            ("fx_chorus_rate", lambda: self.v_fx_chorus.get() > 0.001),
+            ("fx_ring_freq", lambda: self.v_fx_ring.get() > 0.001),
         )
         for key, is_active in pairs:
             slider = refs.get(key)
