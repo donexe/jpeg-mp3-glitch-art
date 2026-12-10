@@ -7,6 +7,9 @@ name: release
 #   * пуш тега v1.2.3  → обычный релиз «JPEG-MP3-Glitch 1.2.3»
 #   * пуш в main       → обновляет «плавающий» пре-релиз nightly
 #   * вручную          → то же, что пуша в main
+#
+# Имя файла ночной сборки не содержит даты, поэтому новый архив перезаписывает
+# предыдущий: в релизе nightly всегда один актуальный zip, мусор не копится.
 
 on:
   push:
@@ -14,8 +17,8 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-# Не запускать две сборки одновременно; для ветки main новый пуш отменяет
-# предыдущую незавершённую ночную сборку.
+# Не запускать две сборки одного и того же ref одновременно; для ветки main
+# новый пуш отменяет предыдущую незавершённую ночную сборку.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
@@ -31,9 +34,9 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -45,45 +48,42 @@ jobs:
 
       # ffmpeg (85 МБ) качается не каждый раз — кладём в кэш между сборками.
       - name: Кэш ffmpeg
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/ffmpeg
           key: ffmpeg-win-7.1
 
-      - name: Собрать портативный релиз
-        id: build
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VER="${GITHUB_REF_NAME#v}"
-          else
-            VER="1.0.0-nightly.$(date -u +%Y%m%d)"
-          fi
-          echo "ver=$VER" >> "$GITHUB_OUTPUT"
-          python make_release.py "$VER"
-
-      - name: Параметры релиза
+      - name: Определить версию и метаданные релиза
         id: meta
         shell: bash
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "ver=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
             echo "name=JPEG-MP3-Glitch ${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "notes=true" >> "$GITHUB_OUTPUT"
           else
+            # без даты в имени: ассет перезаписывается, а не копится
+            BASE=$(python -c "from mp3glitch import __version__; print(__version__)")
+            echo "ver=${BASE}-nightly" >> "$GITHUB_OUTPUT"
             echo "tag=nightly" >> "$GITHUB_OUTPUT"
             echo "name=Nightly build ($(date -u +%Y-%m-%d))" >> "$GITHUB_OUTPUT"
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "notes=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Собрать портативный релиз
+        run: python make_release.py "${{ steps.meta.outputs.ver }}"
+
       - name: Опубликовать в Releases
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ${{ steps.meta.outputs.name }}
           prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: ${{ steps.meta.outputs.notes }}
           fail_on_unmatched_files: true
-          generate_release_notes: ${{ github.ref_type == 'tag' }}
           body: |
             Готовая сборка для Windows. Ставить Python и ffmpeg не нужно —
             распакуйте архив и запустите `JPEG-MP3-Glitch.exe`.
@@ -96,9 +96,9 @@ jobs:
             dist/*.sha256
 
       - name: Сохранить артефакт сборки
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: JPEG-MP3-Glitch-${{ steps.build.outputs.ver }}-win
+          name: JPEG-MP3-Glitch-${{ steps.meta.outputs.ver }}-win
           path: |
             dist/*.zip
             dist/*.sha256
