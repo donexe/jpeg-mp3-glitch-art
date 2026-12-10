@@ -1,0 +1,105 @@
+name: release
+
+# Собирает портативную сборку (exe + ffmpeg внутри zip) и выкладывает её в
+# GitHub Releases. Пользователю не нужно ставить ни Python, ни ffmpeg:
+# скачал архив, распаковал, запустил.
+#
+#   * пуш тега v1.2.3  → обычный релиз «JPEG-MP3-Glitch 1.2.3»
+#   * пуш в main       → обновляет «плавающий» пре-релиз nightly
+#   * вручную          → то же, что пуша в main
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Не запускать две сборки одновременно; для ветки main новый пуш отменяет
+# предыдущую незавершённую ночную сборку.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Установить зависимости
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      # ffmpeg (85 МБ) качается не каждый раз — кладём в кэш между сборками.
+      - name: Кэш ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg
+          key: ffmpeg-win-7.1
+
+      - name: Собрать портативный релиз
+        id: build
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="1.0.0-nightly.$(date -u +%Y%m%d)"
+          fi
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          python make_release.py "$VER"
+
+      - name: Параметры релиза
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "name=JPEG-MP3-Glitch ${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=nightly" >> "$GITHUB_OUTPUT"
+            echo "name=Nightly build ($(date -u +%Y-%m-%d))" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Опубликовать в Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.name }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          fail_on_unmatched_files: true
+          generate_release_notes: ${{ github.ref_type == 'tag' }}
+          body: |
+            Готовая сборка для Windows. Ставить Python и ffmpeg не нужно —
+            распакуйте архив и запустите `JPEG-MP3-Glitch.exe`.
+
+            Если SmartScreen ругается на «неизвестного издателя» — это обычное
+            предупреждение для программ без платной подписи:
+            «Подробнее» → «Выполнить в любом случае».
+          files: |
+            dist/*.zip
+            dist/*.sha256
+
+      - name: Сохранить артефакт сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: JPEG-MP3-Glitch-${{ steps.build.outputs.ver }}-win
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          retention-days: 14
