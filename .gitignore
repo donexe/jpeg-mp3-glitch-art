@@ -1,0 +1,28 @@
+# локальное окружение
+.venv/
+venv/
+env/
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# временное и отладочное
+tmp/
+temp/
+*.log
+_check*.py
+_shot*.ps1
+_*.png
+
+# система
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# редакторы
+.vscode/
+.idea/
+*.swp

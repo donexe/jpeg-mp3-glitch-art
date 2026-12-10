@@ -1,0 +1,16 @@
+# Автоопределение текста, нормализация в LF в репозитории
+* text=auto
+
+# Windows-скрипты должны оставаться с CRLF, иначе cmd ломается
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Unix-скрипты — строго LF, иначе не запустятся
+*.sh text eol=lf
+
+# Бинарное не трогаем
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.mp3 binary
+*.glb binary
