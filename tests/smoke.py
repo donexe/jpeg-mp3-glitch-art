@@ -20,7 +20,7 @@ for stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-from mp3glitch import engine, ffmpeg  # noqa: E402
+from mp3glitch import engine, ffmpeg, presets as preset_store  # noqa: E402
 from mp3glitch.params import PRESETS, Params  # noqa: E402
 
 
@@ -75,6 +75,26 @@ def main() -> int:
         print(f"ok   jpeg q95 на шуме: {len(data) // 1024} КБ")
     except Exception as exc:  # noqa: BLE001
         print(f"FAIL jpeg: {type(exc).__name__}: {exc}")
+        fails += 1
+
+    # пользовательские пресеты: сохранение/список/загрузка (.json)
+    try:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Params(**{**Params().to_dict(),
+                            **PRESETS["Срыв строк"]}).validated()
+            path = preset_store.save_preset("Тест", src, directory=tmp)
+            listed = preset_store.list_presets(tmp)
+            restored = preset_store.load_preset(path)
+            assert [n for n, _ in listed] == ["Тест"], listed
+            assert restored.shift == src.shift and restored.layout == src.layout
+            # плоский словарь и незнакомые ключи не должны ломать загрузку
+            flat = Path(tmp) / "flat.json"
+            flat.write_text('{"bitrate": 128, "bogus": 1}', encoding="utf-8")
+            assert preset_store.load_preset(flat).bitrate == 128
+            print("ok   пресеты: сохранение/список/загрузка .json")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL пресеты: {type(exc).__name__}: {exc}")
         fails += 1
 
     print(f"\nFAILS: {fails}")

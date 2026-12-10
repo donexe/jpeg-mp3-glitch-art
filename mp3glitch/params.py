@@ -1,7 +1,7 @@
 """Параметры конвейера: что именно делает mp3-кодек с пикселями."""
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict, replace
+from dataclasses import dataclass, asdict, replace, fields
 
 # ---------------------------------------------------------------- битрейты ---
 # Набор CBR-битрейтов MP3 зависит от семейства частот дискретизации.
@@ -137,6 +137,15 @@ class Params:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def apply_dict(self, data: dict) -> "Params":
+        """Наложение словаря параметров поверх текущих значений.
+
+        Незнакомые ключи игнорируются, поэтому чужие/старые пресеты
+        применяются без падений."""
+        known = {f.name for f in fields(self)}
+        payload = {k: v for k, v in dict(data).items() if k in known}
+        return replace(self, **payload)
 
 
 def _clamp(value, lo, hi):

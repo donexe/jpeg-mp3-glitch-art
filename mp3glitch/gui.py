@@ -12,12 +12,12 @@ import queue
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import numpy as np
 from PIL import Image, ImageTk
 
-from . import engine, ffmpeg
+from . import engine, ffmpeg, presets
 from .params import (LAYOUTS, MODES, PRESETS, SAMPLE_RATES, SUBSAMPLINGS,
                      Params, nearest_bitrate)
 
@@ -383,6 +383,7 @@ class App(tk.Tk):
         self._debounce_id = None
         self._busy = False
         self._chips: dict[str, Chip] = {}
+        self._user_chips: dict[Path, Chip] = {}
         self._slider_refs: dict[str, Slider] = {}
 
         self._build_vars()
@@ -421,6 +422,13 @@ class App(tk.Tk):
                   background=[("active", ACCENT_HI), ("pressed", ACCENT)],
                   foreground=[("disabled", DIM)],
                   bordercolor=[("disabled", STROKE)])
+        style.configure("Preset.TButton", background=PANEL_HI,
+                        foreground=TEXT, font=(FONT, 9),
+                        bordercolor=STROKE, borderwidth=1,
+                        focuscolor=PANEL_HI, padding=(8, 5))
+        style.map("Preset.TButton",
+                  background=[("active", PANEL_HI2), ("pressed", PANEL_HI2)],
+                  foreground=[("disabled", DIM)])
         style.configure("TCombobox", fieldbackground=PANEL_HI,
                         background=PANEL_HI, foreground=TEXT,
                         arrowcolor=TEXT, bordercolor=STROKE,
@@ -615,6 +623,26 @@ class App(tk.Tk):
             chip.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 3),
                       pady=1)
             self._chips[name] = chip
+
+        # кнопки работы с пользовательскими пресетами (.json рядом с прогой)
+        actions = tk.Frame(parent, bg=PANEL)
+        actions.pack(fill="x", padx=16, pady=(10, 0))
+        actions.columnconfigure(0, weight=1, uniform="act")
+        actions.columnconfigure(1, weight=1, uniform="act")
+        ttk.Button(actions, text="Сохранить пресет", style="Preset.TButton",
+                   command=self._save_preset).grid(row=0, column=0, sticky="ew",
+                                                   padx=(0, 3))
+        ttk.Button(actions, text="Загрузить пресет", style="Preset.TButton",
+                   command=self._load_preset).grid(row=0, column=1, sticky="ew",
+                                                   padx=(3, 0))
+
+        # контейнер под список сохранённых пресетов — наполняется заново
+        self._user_wrap = tk.Frame(parent, bg=PANEL)
+        self._user_wrap.pack(fill="x", padx=16, pady=(2, 0))
+        self._hint_user = tk.Label(
+            parent, text="", bg=PANEL, fg=DIM, font=(FONT, 8), justify="left",
+            wraplength=296, anchor="w")
+        self._refresh_user_presets()
 
         self._section(parent, "Поток mp3")
         self._slider(parent, "Битрейт, кбит/с", self.v_bitrate, 8, 320, 8,
@@ -877,10 +905,130 @@ class App(tk.Tk):
     def _apply_preset(self, name: str) -> None:
         merged = {**Params().to_dict(), **PRESETS[name]}
         self._apply_params(Params(**merged).validated())
-        for n, chip in self._chips.items():
-            chip.set_selected(n == name)
+        self._select_chip(name)
         self._update_dependencies()
         self._request_preview()
+
+    # ------------------------------------------------ пользовательские пресеты ---
+    def _select_chip(self, name: str | None) -> None:
+        """Подсвечивает один встроенный пресет (или снимает подсветку со всех)."""
+        for n, chip in self._chips.items():
+            chip.set_selected(n == name)
+
+    def _refresh_user_presets(self) -> None:
+        """Перерисовывает список сохранённых пресетов в боковой панели."""
+        for child in self._user_wrap.winfo_children():
+            child.destroy()
+        self._user_chips.clear()
+        self._hint_user.pack_forget()
+
+        items = presets.list_presets()
+        if not items:
+            self._hint_user.configure(
+                text="Свои пресеты появятся здесь. Настройте ползунки и нажмите "
+                     "«Сохранить пресет» — файл ляжет в папку presets рядом с "
+                     "программой.")
+            self._hint_user.pack(fill="x", padx=16, pady=(6, 0))
+            return
+
+        self._user_wrap.columnconfigure(0, weight=1, uniform="uchip")
+        self._user_wrap.columnconfigure(1, weight=1, uniform="uchip")
+        tk.Label(self._user_wrap, text="МОИ ПРЕСЕТЫ", bg=PANEL, fg=MUTED,
+                 font=(FONT, 8, "bold"), anchor="w").grid(
+                     row=0, column=0, columnspan=2, sticky="ew", pady=(12, 2))
+        for i, (name, path) in enumerate(items):
+            chip = Chip(self._user_wrap, name,
+                        lambda p=path: self._apply_user_preset(p))
+            chip.grid(row=1 + i // 2, column=i % 2, sticky="ew",
+                      padx=(0, 3), pady=1)
+            chip._btn.bind("<Button-3>",
+                           lambda e, p=path: self._delete_user_preset(p))
+            self._user_chips[path] = chip
+
+    def _clear_user_chips(self) -> None:
+        for chip in self._user_chips.values():
+            chip.set_selected(False)
+
+    def _save_preset(self) -> None:
+        name = simpledialog.askstring(
+            "Сохранить пресет",
+            "Название пресета:\n\nФайл сохранится в папку «presets» рядом с "
+            "программой.",
+            initialvalue="Мой пресет", parent=self)
+        if name is None:
+            return
+        name = name.strip()
+        if not name:
+            messagebox.showwarning("Пустое имя", "Введите название пресета.")
+            return
+
+        target = presets.preset_path(name)
+        if target.exists() and not messagebox.askyesno(
+                "Перезаписать?",
+                f"Пресет «{name}» уже существует. Заменить его?", parent=self):
+            return
+        try:
+            path = presets.save_preset(name, self._current_params())
+        except OSError as exc:
+            messagebox.showerror("Не удалось сохранить", str(exc))
+            return
+        self._refresh_user_presets()
+        self._clear_chips()
+        self._clear_user_chips()
+        chip = self._user_chips.get(path)
+        if chip is not None:
+            chip.set_selected(True)
+        self._status(f"пресет сохранён: {path.name}")
+
+    def _load_preset(self) -> None:
+        folder = presets.presets_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        path = filedialog.askopenfilename(
+            title="Загрузить пресет", initialdir=str(folder),
+            filetypes=[("Пресет mp3glitch", "*.json"), ("Все файлы", "*.*")])
+        if not path:
+            return
+        try:
+            params = presets.load_preset(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Не удалось загрузить пресет",
+                                 f"{Path(path).name}: {exc}")
+            return
+        self._apply_params(params)
+        self._clear_chips()
+        self._clear_user_chips()
+        self._update_dependencies()
+        self._request_preview()
+        self._status(f"пресет загружен: {Path(path).name}")
+
+    def _apply_user_preset(self, path: Path) -> None:
+        try:
+            params = presets.load_preset(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Не удалось применить пресет",
+                                 f"{path.name}: {exc}")
+            return
+        self._apply_params(params)
+        self._clear_chips()
+        self._clear_user_chips()
+        chip = self._user_chips.get(path)
+        if chip is not None:
+            chip.set_selected(True)
+        self._update_dependencies()
+        self._request_preview()
+
+    def _delete_user_preset(self, path: Path) -> None:
+        if not messagebox.askyesno(
+                "Удалить пресет", f"Удалить «{path.stem}»?\n\n{path}",
+                parent=self):
+            return
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            messagebox.showerror("Не удалось удалить", str(exc))
+            return
+        self._refresh_user_presets()
+        self._status(f"пресет удалён: {path.name}")
 
     def _update_dependencies(self) -> None:
         """Приглушает подползунки, чей основной эффект сейчас выключен."""
@@ -908,6 +1056,7 @@ class App(tk.Tk):
             return
         self._update_dependencies()
         self._clear_chips()
+        self._clear_user_chips()
         self._schedule()
 
     def _on_option(self) -> None:
@@ -920,6 +1069,7 @@ class App(tk.Tk):
         finally:
             self._suppress = False
         self._clear_chips()
+        self._clear_user_chips()
         self._schedule()
 
     def _on_toggle(self) -> None:
@@ -928,6 +1078,7 @@ class App(tk.Tk):
             return
         self._update_dependencies()
         self._clear_chips()
+        self._clear_user_chips()
         self._schedule()
 
     def _clear_chips(self) -> None:
