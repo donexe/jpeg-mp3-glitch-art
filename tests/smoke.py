@@ -12,6 +12,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# Консоль Windows-раннера по умолчанию в cp1251: без этого кириллица
+# в названиях пресетов роняет печать с UnicodeEncodeError.
+for stream in (sys.stdout, sys.stderr):
+    try:
+        stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+
 from mp3glitch import engine, ffmpeg  # noqa: E402
 from mp3glitch.params import PRESETS, Params  # noqa: E402
 
