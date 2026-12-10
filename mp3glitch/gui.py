@@ -37,6 +37,7 @@ ACCENT_HI = "#7cb0ff"
 ACCENT_DIM = "#24384f"
 WARN = "#ffb454"
 ERROR = "#ff6b6b"
+POST = "#c58cff"   # метка «после кодека» (пост-обработка)
 
 FONT = "Segoe UI"
 FONT_MONO = "Consolas"
@@ -290,6 +291,59 @@ class ScrollFrame(tk.Frame):
         self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
 
+# ------------------------------------------------------------- секции ---
+class Section(tk.Frame):
+    """Сворачиваемая секция-«ветка дерева»: заголовок с треугольником и тело.
+
+    Клик по заголовку раскрывает/сворачивает содержимое. Так длинная панель
+    не вываливает сразу все ползунки, а держит их в аккуратных группах.
+    """
+
+    def __init__(self, master, title: str, subtitle: str = "",
+                 badge: tuple[str, str] | None = None, open: bool = True):
+        super().__init__(master, bg=PANEL)
+        self._open = open
+        self._title = title
+
+        self.header = tk.Frame(self, bg=PANEL, cursor="hand2")
+        self.header.pack(fill="x", padx=12, pady=(12, 4))
+        self._arrow = tk.Label(self.header, text="▼", bg=PANEL, fg=ACCENT,
+                               font=(FONT, 9), width=2, anchor="w")
+        self._arrow.pack(side="left")
+        self._name = tk.Label(self.header, text=title.upper(), bg=PANEL,
+                              fg=TEXT, font=(FONT, 9, "bold"), anchor="w")
+        self._name.pack(side="left")
+        if badge:
+            text, color = badge
+            self._badge = tk.Label(self.header, text=text, bg=PANEL, fg=color,
+                                   font=(FONT, 7, "bold"), padx=6, pady=1)
+            self._badge.pack(side="left", padx=(8, 0))
+        if subtitle:
+            tk.Label(self.header, text=subtitle, bg=PANEL, fg=DIM,
+                     font=(FONT, 8), anchor="w").pack(side="left", padx=(8, 0))
+
+        self.body = tk.Frame(self, bg=PANEL)
+        tk.Frame(self, bg=STROKE, height=1).pack(fill="x", padx=12, pady=(4, 0))
+
+        for w in [self.header, *self.header.winfo_children()]:
+            w.bind("<Button-1>", self._toggle)
+        self._apply()
+
+    def _toggle(self, _event=None) -> None:
+        self.set_open(not self._open)
+
+    def set_open(self, flag: bool) -> None:
+        self._open = flag
+        self._apply()
+
+    def _apply(self) -> None:
+        self._arrow.configure(text="▼" if self._open else "▶")
+        if self._open:
+            self.body.pack(fill="x", pady=(2, 4))
+        else:
+            self.body.pack_forget()
+
+
 # ----------------------------------------------------------------- превью ---
 class Preview(tk.Canvas):
     def __init__(self, master):
@@ -472,6 +526,13 @@ class App(tk.Tk):
         self.v_cut = tk.DoubleVar(value=round(p.stream_cut * 100))
         self.v_corrupt = tk.DoubleVar(value=p.corrupt)
         self.v_passes = tk.DoubleVar(value=p.passes)
+        # аудио-эффекты до кодека
+        self.v_fx_dist = tk.DoubleVar(value=p.fx_distortion)
+        self.v_fx_delay = tk.DoubleVar(value=p.fx_delay)
+        self.v_fx_delay_time = tk.DoubleVar(value=p.fx_delay_time)
+        self.v_fx_delay_fb = tk.DoubleVar(value=p.fx_delay_feedback)
+        self.v_fx_reverb = tk.DoubleVar(value=p.fx_reverb)
+        self.v_fx_reverb_size = tk.DoubleVar(value=p.fx_reverb_size)
         # геометрия
         self.v_shift = tk.DoubleVar(value=p.shift)
         self.v_block = tk.DoubleVar(value=p.block)
@@ -509,6 +570,8 @@ class App(tk.Tk):
             self.v_mosaic, self.v_mosaic_shift, self.v_sort, self.v_sort_thr,
             self.v_crush, self.v_solarize, self.v_solarize_at, self.v_invert,
             self.v_blend, self.v_seed, self.v_jq, self.v_jpasses, self.v_vbrq,
+            self.v_fx_dist, self.v_fx_delay, self.v_fx_delay_time,
+            self.v_fx_delay_fb, self.v_fx_reverb, self.v_fx_reverb_size,
         )
         for var in self._numeric_vars:
             var.trace_add("write", lambda *_: self._on_param())
@@ -586,12 +649,12 @@ class App(tk.Tk):
             "Откройте изображение кнопкой «Открыть…»\n\n"
             "Начните с пресета «Срыв строк».")
 
-    def _section(self, parent: tk.Frame, title: str) -> None:
-        wrap = tk.Frame(parent, bg=PANEL)
-        wrap.pack(fill="x", padx=16, pady=(16, 6))
-        tk.Label(wrap, text=title.upper(), bg=PANEL, fg=MUTED,
-                 font=(FONT, 8, "bold")).pack(side="left")
-        tk.Frame(parent, bg=STROKE, height=1).pack(fill="x", padx=16)
+    def _section(self, parent: tk.Frame, title: str, subtitle: str = "",
+                 badge: tuple[str, str] | None = None,
+                 open: bool = True) -> Section:
+        sec = Section(parent, title, subtitle, badge, open)
+        sec.pack(fill="x")
+        return sec
 
     def _slider(self, parent, label, var, lo, hi, step, fmt="{:.0f}",
                 hint="", key: str = "") -> Slider:
@@ -613,8 +676,9 @@ class App(tk.Tk):
         return cb
 
     def _build_controls(self, parent: tk.Frame) -> None:
-        self._section(parent, "Пресеты")
-        wrap = tk.Frame(parent, bg=PANEL)
+        sec = self._section(parent, "Пресеты", open=True)
+        body = sec.body
+        wrap = tk.Frame(body, bg=PANEL)
         wrap.pack(fill="x", padx=16, pady=(2, 0))
         wrap.columnconfigure(0, weight=1, uniform="chip")
         wrap.columnconfigure(1, weight=1, uniform="chip")
@@ -625,7 +689,7 @@ class App(tk.Tk):
             self._chips[name] = chip
 
         # кнопки работы с пользовательскими пресетами (.json рядом с прогой)
-        actions = tk.Frame(parent, bg=PANEL)
+        actions = tk.Frame(body, bg=PANEL)
         actions.pack(fill="x", padx=16, pady=(10, 0))
         actions.columnconfigure(0, weight=1, uniform="act")
         actions.columnconfigure(1, weight=1, uniform="act")
@@ -637,134 +701,162 @@ class App(tk.Tk):
                                                    padx=(3, 0))
 
         # контейнер под список сохранённых пресетов — наполняется заново
-        self._user_wrap = tk.Frame(parent, bg=PANEL)
+        self._user_wrap = tk.Frame(body, bg=PANEL)
         self._user_wrap.pack(fill="x", padx=16, pady=(2, 0))
         self._hint_user = tk.Label(
-            parent, text="", bg=PANEL, fg=DIM, font=(FONT, 8), justify="left",
+            body, text="", bg=PANEL, fg=DIM, font=(FONT, 8), justify="left",
             wraplength=296, anchor="w")
         self._refresh_user_presets()
 
-        self._section(parent, "Поток mp3")
-        self._slider(parent, "Битрейт, кбит/с", self.v_bitrate, 8, 320, 8,
+        # ---------- ДО КОДЕКА ----------
+        b = self._section(parent, "Поток mp3", subtitle="до кодека",
+                          open=True).body
+        self._slider(b, "Битрейт, кбит/с", self.v_bitrate, 8, 320, 8,
                      hint="Меньше — сильнее разрушение")
-        self._combo(parent, "Частота, Гц", self.v_sr,
+        self._combo(b, "Частота, Гц", self.v_sr,
                     [str(r) for r in SAMPLE_RATES], width=10)
-        self._combo(parent, "Каналы", self.v_channels, ["моно", "стерео"],
-                    width=10)
-        self._slider(parent, "Разброс битрейтов каналов, %", self.v_split,
-                     0, 100, 1,
+        self._combo(b, "Каналы", self.v_channels, ["моно", "стерео"], width=10)
+        self._slider(b, "Разброс битрейтов каналов, %", self.v_split, 0, 100, 1,
                      hint="R, G и B кодируются разными битрейтами — цвет "
                           "разваливается послойно")
-
-        row = tk.Frame(parent, bg=PANEL)
+        row = tk.Frame(b, bg=PANEL)
         row.pack(fill="x", padx=16, pady=(10, 0))
         tk.Checkbutton(row, text="переменный битрейт (VBR)", variable=self.v_vbr,
                        bg=PANEL, fg=TEXT, selectcolor=PANEL_HI,
                        activebackground=PANEL, activeforeground=TEXT,
                        font=(FONT, 9), bd=0, highlightthickness=0,
                        anchor="w").pack(fill="x")
-        self._slider(parent, "Качество VBR, 0–9", self.v_vbrq, 0, 9, 1,
+        self._slider(b, "Качество VBR, 0–9", self.v_vbrq, 0, 9, 1,
                      hint="Работает при VBR: 0 — лучшее качество, 9 — хуже",
                      key="vbrq")
 
-        self._section(parent, "Раскладка пикселей")
-        self._combo(parent, "Режим", self.v_mode, list(MODES.values()))
-        self._combo(parent, "Порядок", self.v_layout, list(LAYOUTS.values()))
-        self._slider(parent, "Сторона плитки, % ширины", self.v_block_side,
-                     1, 30, 1,
+        # эхо и реверб — эффекты «педали» над сигналом ДО mp3
+        b = self._section(parent, "Аудио-эффекты", subtitle="до кодека",
+                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
+        tk.Label(b, text="Сигнал здесь — сами пиксели, поэтому эффекты меняют "
+                         "тон и размазывают картинку. Дальше это пережимает "
+                         "mp3.", bg=PANEL, fg=DIM, font=(FONT, 8),
+                 wraplength=296, justify="left", anchor="w").pack(
+                     fill="x", padx=16, pady=(4, 0))
+        self._slider(b, "Дисторшн, %", self.v_fx_dist, 0, 100, 1,
+                     hint="Драйв и мягкое ограничение сигнала — контраст и цвет",
+                     key="fx_dist")
+        self._slider(b, "Дилей, %", self.v_fx_delay, 0, 100, 1,
+                     hint="Эхо: сигнал повторяется со сдвигом — двойные контуры",
+                     key="fx_delay")
+        self._slider(b, "Время дилея, мс", self.v_fx_delay_time, 5, 200, 1,
+                     key="fx_delay_time")
+        self._slider(b, "Повторы дилея, %", self.v_fx_delay_fb, 0, 90, 1,
+                     key="fx_delay_fb")
+        self._slider(b, "Реверб, %", self.v_fx_reverb, 0, 100, 1,
+                     hint="Диффузный хвост отражений — размытие и «стекло»",
+                     key="fx_reverb")
+        self._slider(b, "Размер реверба, %", self.v_fx_reverb_size, 0, 100, 1,
+                     key="fx_reverb_size")
+
+        b = self._section(parent, "Раскладка пикселей", subtitle="до кодека",
+                          open=True).body
+        self._combo(b, "Режим", self.v_mode, list(MODES.values()))
+        self._combo(b, "Порядок", self.v_layout, list(LAYOUTS.values()))
+        self._slider(b, "Сторона плитки, % ширины", self.v_block_side, 1, 30, 1,
                      hint="Работает при порядке «блоками»: артефакты "
                           "локализуются в квадратах")
-        tk.Label(parent,
-                 text="Порядок обхода решает, выживет ли цвет: «по каналам» "
-                      "его сохраняет, «RGB подряд» уводит в серый.",
+        tk.Label(b, text="Порядок обхода решает, выживет ли цвет: «по каналам» "
+                         "его сохраняет, «RGB подряд» уводит в серый.",
                  bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
-                 justify="left", anchor="w").pack(fill="x", padx=16, pady=(6, 0))
+                 justify="left", anchor="w").pack(fill="x", padx=16,
+                                                  pady=(6, 0))
 
-        self._section(parent, "До кодека")
-        self._slider(parent, "Постеризация, уровней", self.v_posterize, 0, 8, 1,
+        b = self._section(parent, "Подготовка сигнала", open=True).body
+        self._slider(b, "Постеризация, уровней", self.v_posterize, 0, 8, 1,
                      hint="0 — выкл. Мало уровней — плакат", key="posterize")
-        self._slider(parent, "Дизеринг, %", self.v_dither, 0, 100, 1,
+        self._slider(b, "Дизеринг, %", self.v_dither, 0, 100, 1,
                      hint="Разбивает ступени постеризации в зерно",
                      key="dither")
-        self._slider(parent, "Шум перед кодеком", self.v_noise, 0, 40, 1,
+        self._slider(b, "Шум перед кодеком", self.v_noise, 0, 40, 1,
                      hint="Кодек тратит биты на зерно, детали уходят")
-        self._slider(parent, "Амплитуда, %", self.v_gain, 5, 100, 1,
+        self._slider(b, "Амплитуда, %", self.v_gain, 5, 100, 1,
                      hint="Тише сигнал — мягче звон кодека")
-        self._slider(parent, "Проходов mp3", self.v_passes, 1, 6, 1,
+        self._slider(b, "Проходов mp3", self.v_passes, 1, 6, 1,
                      hint="Каждый проход наращивает разрушение")
 
-        self._section(parent, "Кодек")
-        self._slider(parent, "Обрезка потока, %", self.v_cut, 0, 90, 1,
+        # ---------- КОДЕК ----------
+        b = self._section(parent, "Кодек", subtitle="mp3", open=True).body
+        self._slider(b, "Обрезка потока, %", self.v_cut, 0, 90, 1,
                      hint="Ломает синхронизацию декодера — «плашки»")
-        self._slider(parent, "Повредить байты mp3, %", self.v_corrupt,
-                     0, 10, 0.1, fmt="{:.1f}",
+        self._slider(b, "Повредить байты mp3, %", self.v_corrupt, 0, 10, 0.1,
+                     fmt="{:.1f}",
                      hint="Портит случайные байты сжатого потока")
 
-        self._section(parent, "Сдвиг строк")
-        self._slider(parent, "Сдвиг, % ширины", self.v_shift, -40, 40, 0.5,
+        # ---------- ПОСЛЕ КОДЕКА (пост-обработка) ----------
+        b = self._section(parent, "Сдвиг строк", subtitle="после кодека",
+                          badge=("ПОСТ", POST), open=True).body
+        self._slider(b, "Сдвиг, % ширины", self.v_shift, -40, 40, 0.5,
                      fmt="{:.1f}",
                      hint="9 — диагональные срывы, 2.5 — широкие полосы",
                      key="shift")
-        self._slider(parent, "Высота блока, % высоты", self.v_block,
-                     0.2, 60, 0.2, fmt="{:.1f}",
-                     hint="Больше — полосы шире и реже", key="block")
-        self._slider(parent, "Разброс, % ширины", self.v_jitter, 0, 30, 0.5,
-                     fmt="{:.1f}",
-                     hint="Случайный сдвиг каждого блока — «рвань»")
+        self._slider(b, "Высота блока, % высоты", self.v_block, 0.2, 60, 0.2,
+                     fmt="{:.1f}", hint="Больше — полосы шире и реже",
+                     key="block")
+        self._slider(b, "Разброс, % ширины", self.v_jitter, 0, 30, 0.5,
+                     fmt="{:.1f}", hint="Случайный сдвиг каждого блока — «рвань»")
 
-        self._section(parent, "Волна и развёртка")
-        self._slider(parent, "Амплитуда волны, %", self.v_wave_amp, 0, 20, 0.5,
+        b = self._section(parent, "Волна и развёртка", subtitle="после кодека",
+                          badge=("ПОСТ", POST), open=True).body
+        self._slider(b, "Амплитуда волны, %", self.v_wave_amp, 0, 20, 0.5,
                      fmt="{:.1f}", hint="Строки плывут синусоидой",
                      key="wave_amp")
-        self._slider(parent, "Частота волны", self.v_wave_freq, 0.2, 20, 0.2,
-                     fmt="{:.1f}", hint="Сколько волн по высоте",
-                     key="wave_freq")
-        self._slider(parent, "Сдвиг развёртки, строк", self.v_scan, -32, 32, 1,
+        self._slider(b, "Частота волны", self.v_wave_freq, 0.2, 20, 0.2,
+                     fmt="{:.1f}", hint="Сколько волн по высоте", key="wave_freq")
+        self._slider(b, "Сдвиг развёртки, строк", self.v_scan, -32, 32, 1,
                      hint="Вертикальный сбой синхронизации", key="scan")
-        self._slider(parent, "Высота полосы, % высоты", self.v_scan_block,
-                     0.5, 30, 0.5, fmt="{:.1f}", key="scan_block")
+        self._slider(b, "Высота полосы, % высоты", self.v_scan_block, 0.5, 30,
+                     0.5, fmt="{:.1f}", key="scan_block")
 
-        self._section(parent, "Плитка")
-        self._slider(parent, "Размер плитки, % ширины", self.v_mosaic,
-                     0, 25, 0.5, fmt="{:.1f}",
+        b = self._section(parent, "Плитка", subtitle="после кодека",
+                          badge=("ПОСТ", POST), open=True).body
+        self._slider(b, "Размер плитки, % ширины", self.v_mosaic, 0, 25, 0.5,
+                     fmt="{:.1f}",
                      hint="0 — выкл. Каждая плитка берёт цвет со сдвигом",
                      key="mosaic")
-        self._slider(parent, "Разброс плиток, % ширины", self.v_mosaic_shift,
-                     0, 30, 0.5, fmt="{:.1f}", key="mosaic_shift")
+        self._slider(b, "Разброс плиток, % ширины", self.v_mosaic_shift, 0, 30,
+                     0.5, fmt="{:.1f}", key="mosaic_shift")
 
-        self._section(parent, "Цвет")
-        self._slider(parent, "Сортировка пикселей, %", self.v_sort, 0, 100, 1,
+        b = self._section(parent, "Цвет", subtitle="после кодека",
+                          badge=("ПОСТ", POST), open=True).body
+        self._slider(b, "Сортировка пикселей, %", self.v_sort, 0, 100, 1,
                      hint="Полосы вытянутого цвета по строкам", key="sort")
-        self._slider(parent, "Порог сортировки, %", self.v_sort_thr, 0, 100, 1,
+        self._slider(b, "Порог сортировки, %", self.v_sort_thr, 0, 100, 1,
                      hint="Сортируются только пиксели ярче порога",
                      key="sort_thr")
-        self._slider(parent, "Хрома. аберрация, %", self.v_chroma, -12, 12, 0.5,
+        self._slider(b, "Хрома. аберрация, %", self.v_chroma, -12, 12, 0.5,
                      fmt="{:.1f}", hint="R и B разъезжаются в стороны")
-        self._slider(parent, "Призрак, %", self.v_ghost, 0, 100, 1,
+        self._slider(b, "Призрак, %", self.v_ghost, 0, 100, 1,
                      hint="Светлые шлейфы вправо", key="ghost")
-        self._slider(parent, "Задержка призрака, %", self.v_ghost_delay,
-                     0.5, 15, 0.5, fmt="{:.1f}", key="ghost_delay")
-        self._slider(parent, "Бит на канал", self.v_crush, 1, 8, 1,
+        self._slider(b, "Задержка призрака, %", self.v_ghost_delay, 0.5, 15,
+                     0.5, fmt="{:.1f}", key="ghost_delay")
+        self._slider(b, "Бит на канал", self.v_crush, 1, 8, 1,
                      hint="Меньше — грубее лестница уровней")
-        self._slider(parent, "Соляризация, %", self.v_solarize, 0, 100, 1,
+        self._slider(b, "Соляризация, %", self.v_solarize, 0, 100, 1,
                      hint="Инверсия ярких участков", key="solarize")
-        self._slider(parent, "Порог соляризации, %", self.v_solarize_at,
-                     0, 100, 1, key="solarize_at")
-        self._slider(parent, "Инверсия, %", self.v_invert, 0, 100, 1)
+        self._slider(b, "Порог соляризации, %", self.v_solarize_at, 0, 100, 1,
+                     key="solarize_at")
+        self._slider(b, "Инверсия, %", self.v_invert, 0, 100, 1)
 
-        self._section(parent, "Общее")
-        self._slider(parent, "Смешать с исходником, %", self.v_blend, 0, 100, 1,
+        b = self._section(parent, "Общее", open=True).body
+        self._slider(b, "Смешать с исходником, %", self.v_blend, 0, 100, 1,
                      hint="50 — полупрозрачный глитч")
-        self._slider(parent, "Seed", self.v_seed, 0, 9999, 1,
+        self._slider(b, "Seed", self.v_seed, 0, 9999, 1,
                      hint="Фиксирует случайный разброс")
 
-        self._section(parent, "Финальный jpeg")
-        self._slider(parent, "Качество", self.v_jq, 10, 100, 1)
-        self._slider(parent, "Перекодирований", self.v_jpasses, 1, 6, 1,
+        # ---------- ВЫВОД ----------
+        b = self._section(parent, "Финальный jpeg", subtitle="вывод",
+                          open=True).body
+        self._slider(b, "Качество", self.v_jq, 10, 100, 1)
+        self._slider(b, "Перекодирований", self.v_jpasses, 1, 6, 1,
                      hint="Свои артефакты поверх mp3")
-        self._combo(parent, "Цвет", self.v_subsample,
-                    list(SUBSAMPLINGS.values()))
-        tk.Checkbutton(parent, text="прогрессивный JPEG", variable=self.v_progressive,
+        self._combo(b, "Цвет", self.v_subsample, list(SUBSAMPLINGS.values()))
+        tk.Checkbutton(b, text="прогрессивный JPEG", variable=self.v_progressive,
                        bg=PANEL, fg=TEXT, selectcolor=PANEL_HI,
                        activebackground=PANEL, activeforeground=TEXT,
                        font=(FONT, 9), bd=0, highlightthickness=0,
@@ -830,6 +922,12 @@ class App(tk.Tk):
             stream_cut=float(self.v_cut.get()) / 100.0,
             corrupt=float(self.v_corrupt.get()),
             passes=int(self.v_passes.get()),
+            fx_distortion=float(self.v_fx_dist.get()),
+            fx_delay=float(self.v_fx_delay.get()),
+            fx_delay_time=float(self.v_fx_delay_time.get()),
+            fx_delay_feedback=float(self.v_fx_delay_fb.get()),
+            fx_reverb=float(self.v_fx_reverb.get()),
+            fx_reverb_size=float(self.v_fx_reverb_size.get()),
             shift=float(self.v_shift.get()),
             block=float(self.v_block.get()),
             jitter=float(self.v_jitter.get()),
@@ -875,6 +973,12 @@ class App(tk.Tk):
             self.v_cut.set(round(p.stream_cut * 100))
             self.v_corrupt.set(p.corrupt)
             self.v_passes.set(p.passes)
+            self.v_fx_dist.set(p.fx_distortion)
+            self.v_fx_delay.set(p.fx_delay)
+            self.v_fx_delay_time.set(p.fx_delay_time)
+            self.v_fx_delay_fb.set(p.fx_delay_feedback)
+            self.v_fx_reverb.set(p.fx_reverb)
+            self.v_fx_reverb_size.set(p.fx_reverb_size)
             self.v_shift.set(p.shift)
             self.v_block.set(p.block)
             self.v_jitter.set(p.jitter)
@@ -1044,6 +1148,9 @@ class App(tk.Tk):
             ("sort_thr", lambda: self.v_sort.get() > 0.001),
             ("solarize_at", lambda: self.v_solarize.get() > 0.001),
             ("vbrq", lambda: bool(self.v_vbr.get())),
+            ("fx_delay_time", lambda: self.v_fx_delay.get() > 0.001),
+            ("fx_delay_fb", lambda: self.v_fx_delay.get() > 0.001),
+            ("fx_reverb_size", lambda: self.v_fx_reverb.get() > 0.001),
         )
         for key, is_active in pairs:
             slider = refs.get(key)

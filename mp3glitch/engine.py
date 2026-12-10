@@ -413,12 +413,87 @@ def blend_images(a: np.ndarray, b: np.ndarray, alpha: float) -> np.ndarray:
     return mix.astype(np.uint8)
 
 
+# ------------------------------------------------------- аудио-эффекты до кодека ---
+def _delay_line(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
+    """Многократное эхо с затуханием по обратной связи (векторизовано)."""
+    d = max(1, int(sr * params.fx_delay_time / 1000.0))
+    level = params.fx_delay / 100.0
+    fb = params.fx_delay_feedback / 100.0
+    n = frames.shape[0]
+    out = frames.copy()
+    for i in range(1, 17):
+        k = d * i
+        if k >= n:
+            break
+        w = level * (fb ** (i - 1))
+        if w <= 1e-4:
+            break
+        out[k:] += frames[: n - k] * w
+    return out
+
+
+def _reverb(frames: np.ndarray, params: Params, sr: int,
+            seed: int = 1234) -> np.ndarray:
+    """Диффузный реверб: набор случайных отражений + лёгкое размытие."""
+    amount = params.fx_reverb / 100.0
+    size = params.fx_reverb_size / 100.0
+    n, ch = frames.shape
+    rng = np.random.default_rng(seed)
+    # длина хвоста: от ~15 мс до ~260 мс в зависимости от размера
+    hi = max(int(sr * 0.016), int(sr * (0.016 + 0.24 * size)))
+    delays = np.unique(rng.integers(int(sr * 0.006), hi + 1, size=24))
+    wet = np.zeros_like(frames)
+    for j, dly in enumerate(delays):
+        if dly >= n:
+            continue
+        g = amount * (0.72 ** j) * (7.0 / len(delays))
+        wet[dly:] += frames[: n - dly] * g
+    # размытие хвоста, чтобы это был реверб, а не отдельные щелчки
+    k = max(8, int(sr * 0.004))
+    kernel = np.ones(k, dtype=np.float32) / k
+    for c in range(ch):
+        wet[:, c] = np.convolve(wet[:, c], kernel, mode="same")
+    return frames + wet
+
+
+def apply_audio_fx(pcm: np.ndarray, params: Params) -> np.ndarray:
+    """Эффекты «педали» над PCM до mp3: дисторшн → дилей → реверб.
+
+    Сигнал в этом проекте — сами пиксели, поэтому эффекты меняют
+    тон/яркость, размазывают и повторяют фрагменты. Длина сохраняется,
+    чтобы не сбить соответствие кадру.
+    """
+    if not (params.fx_distortion or params.fx_delay or params.fx_reverb):
+        return pcm
+    sr = params.sample_rate
+    ch = params.channels
+    x = pcm.astype(np.float32) / 32768.0
+    frames = x.reshape(-1, ch) if ch > 1 else x.reshape(-1, 1)
+
+    if params.fx_distortion > 0:
+        a = params.fx_distortion / 100.0
+        drive = 1.0 + a * 9.0
+        driven = np.tanh(frames * drive)
+        frames = frames * (1.0 - a) + driven * a
+    if params.fx_delay > 0:
+        frames = _delay_line(frames, params, sr)
+    if params.fx_reverb > 0:
+        frames = _reverb(frames, params, sr, seed=params.seed)
+
+    y = frames.reshape(-1)
+    np.clip(y, -1.0, 1.0, out=y)
+    return np.rint(y * 32767.0).astype(np.int16)
+
+
 def mp3_roundtrip(pcm: np.ndarray, params: Params, tmpdir: Path,
                   pass_no: int, cancel: threading.Event | None,
                   progress=None, stats: dict | None = None) -> tuple[np.ndarray, list[str]]:
     warnings: list[str] = []
     data = pcm.copy()
     rng = np.random.default_rng(params.seed + pass_no)
+
+    if params.fx_distortion or params.fx_delay or params.fx_reverb:
+        data = apply_audio_fx(data, params)
 
     if params.noise > 0:
         sigma = params.noise * 256.0

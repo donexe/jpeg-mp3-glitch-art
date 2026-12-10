@@ -62,6 +62,13 @@ class Params:
     corrupt: float = 0.0      # доля повреждённых байт в mp3
     split_spread: float = 0.0 # разброс битрейтов по каналам R/G/B, %
     passes: int = 1           # повторных mp3-циклов
+    # --- аудио-эффекты до кодека (сигнал = пиксели как PCM)
+    fx_distortion: float = 0.0     # драйв дисторшна, 0-100 %
+    fx_delay: float = 0.0          # уровень эха, 0-100 %
+    fx_delay_time: float = 40.0    # задержка эха, мс
+    fx_delay_feedback: float = 40.0  # повторы эха, 0-90 %
+    fx_reverb: float = 0.0         # уровень реверба, 0-100 %
+    fx_reverb_size: float = 45.0   # длина/густота реверба, 0-100 %
     # --- геометрия после кодека
     shift: float = 0.0        # сдвиг блока строк, % ширины
     block: float = 2.0        # высота блока строк, % высоты
@@ -109,6 +116,12 @@ class Params:
             corrupt=_clamp(self.corrupt, 0.0, 20.0),
             split_spread=_clamp(self.split_spread, 0.0, 100.0),
             passes=_clamp_int(self.passes, 1, 8),
+            fx_distortion=_clamp(self.fx_distortion, 0.0, 100.0),
+            fx_delay=_clamp(self.fx_delay, 0.0, 100.0),
+            fx_delay_time=_clamp(self.fx_delay_time, 1.0, 500.0),
+            fx_delay_feedback=_clamp(self.fx_delay_feedback, 0.0, 90.0),
+            fx_reverb=_clamp(self.fx_reverb, 0.0, 100.0),
+            fx_reverb_size=_clamp(self.fx_reverb_size, 0.0, 100.0),
             shift=_clamp(self.shift, -100.0, 100.0),
             block=_clamp(self.block, 0.05, 100.0),
             jitter=_clamp(self.jitter, 0.0, 50.0),
