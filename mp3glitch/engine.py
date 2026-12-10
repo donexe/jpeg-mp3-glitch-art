@@ -6,7 +6,9 @@
 """
 from __future__ import annotations
 
+import contextlib
 import io
+import os
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +20,7 @@ from . import ffmpeg
 from .params import Params, allowed_bitrates, frame_samples
 
 INT16_MAX = 32767
+_STDERR_LOCK = threading.Lock()
 
 
 class Cancelled(RuntimeError):
@@ -605,6 +608,30 @@ def _encode_per_channel(rgb: np.ndarray, params: Params,
 
 
 # ------------------------------------------------------------------- JPEG ---
+@contextlib.contextmanager
+def _muted_fd2():
+    """Глушит stderr процесса на время попытки с optimize.
+
+    libjpeg при неудачной оценке буфера пишет в stderr «Suspension not
+    allowed here» — это не ошибка данных, следующий проход без optimize
+    отрабатывает нормально. Сообщение пользователю не нужно.
+    """
+    with _STDERR_LOCK:
+        try:
+            saved = os.dup(2)
+        except OSError:
+            yield
+            return
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull, 2)
+            yield
+        finally:
+            os.dup2(saved, 2)
+            os.close(devnull)
+            os.close(saved)
+
+
 def encode_jpeg(rgb: np.ndarray, params: Params) -> bytes:
     """Кодирует в JPEG с гарантией результата.
 
@@ -622,7 +649,8 @@ def encode_jpeg(rgb: np.ndarray, params: Params) -> bytes:
         for optimize in (True, False):
             buf = io.BytesIO()
             try:
-                image.save(buf, optimize=optimize, **base)
+                with _muted_fd2():
+                    image.save(buf, optimize=optimize, **base)
                 return buf.getvalue()
             except OSError:
                 continue
