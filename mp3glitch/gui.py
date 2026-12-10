@@ -3,8 +3,7 @@
 Принципы:
   * фоновая обработка в одном потоке, всегда берётся последняя задача;
   * превью считается на уменьшенной копии, экспорт — на полном размере;
-  * все геометрические параметры заданы в процентах, поэтому превью и
-    экспорт выглядят одинаково при любом разрешении.
+  * вся обработка — над аудиопотоком до кодека; пост-обработки нет.
 """
 from __future__ import annotations
 
@@ -37,7 +36,6 @@ ACCENT_HI = "#7cb0ff"
 ACCENT_DIM = "#24384f"
 WARN = "#ffb454"
 ERROR = "#ff6b6b"
-POST = "#c58cff"   # метка «после кодека» (пост-обработка)
 
 FONT = "Segoe UI"
 FONT_MONO = "Consolas"
@@ -522,24 +520,12 @@ class App(tk.Tk):
         self.v_dither = tk.DoubleVar(value=p.dither)
         self.v_noise = tk.DoubleVar(value=p.noise)
         self.v_gain = tk.DoubleVar(value=round(p.gain * 100))
+        self.v_crush = tk.DoubleVar(value=p.crush_bits)
         # кодек
         self.v_cut = tk.DoubleVar(value=round(p.stream_cut * 100))
         self.v_corrupt = tk.DoubleVar(value=p.corrupt)
         self.v_passes = tk.DoubleVar(value=p.passes)
-        # аудио-эффекты до кодека
-        self.v_fx_dist = tk.DoubleVar(value=p.fx_distortion)
-        self.v_fx_delay = tk.DoubleVar(value=p.fx_delay)
-        self.v_fx_delay_time = tk.DoubleVar(value=p.fx_delay_time)
-        self.v_fx_delay_fb = tk.DoubleVar(value=p.fx_delay_feedback)
-        self.v_fx_reverb = tk.DoubleVar(value=p.fx_reverb)
-        self.v_fx_reverb_size = tk.DoubleVar(value=p.fx_reverb_size)
-        self.v_fx_pitch = tk.DoubleVar(value=p.fx_pitch)
-        self.v_fx_comp = tk.DoubleVar(value=p.fx_comp)
-        self.v_fx_comp_thr = tk.DoubleVar(value=p.fx_comp_threshold)
-        self.v_fx_chorus = tk.DoubleVar(value=p.fx_chorus)
-        self.v_fx_chorus_rate = tk.DoubleVar(value=p.fx_chorus_rate)
-        self.v_fx_ring = tk.DoubleVar(value=p.fx_ring)
-        self.v_fx_ring_freq = tk.DoubleVar(value=p.fx_ring_freq)
+        self.v_seed = tk.DoubleVar(value=p.seed)
         # эквалайзер, 6 полос (дБ)
         self.v_eq_60 = tk.DoubleVar(value=p.eq_60)
         self.v_eq_170 = tk.DoubleVar(value=p.eq_170)
@@ -547,28 +533,28 @@ class App(tk.Tk):
         self.v_eq_1000 = tk.DoubleVar(value=p.eq_1000)
         self.v_eq_3000 = tk.DoubleVar(value=p.eq_3000)
         self.v_eq_8000 = tk.DoubleVar(value=p.eq_8000)
-        # геометрия
-        self.v_shift = tk.DoubleVar(value=p.shift)
-        self.v_block = tk.DoubleVar(value=p.block)
-        self.v_jitter = tk.DoubleVar(value=p.jitter)
-        self.v_wave_amp = tk.DoubleVar(value=p.wave_amp)
-        self.v_wave_freq = tk.DoubleVar(value=p.wave_freq)
-        self.v_chroma = tk.DoubleVar(value=p.chroma)
-        self.v_ghost = tk.DoubleVar(value=p.ghost)
-        self.v_ghost_delay = tk.DoubleVar(value=p.ghost_delay)
-        self.v_scan = tk.DoubleVar(value=p.scan)
-        self.v_scan_block = tk.DoubleVar(value=p.scan_block)
-        self.v_mosaic = tk.DoubleVar(value=p.mosaic)
-        self.v_mosaic_shift = tk.DoubleVar(value=p.mosaic_shift)
-        # цвет
-        self.v_sort = tk.DoubleVar(value=p.sort_amount)
-        self.v_sort_thr = tk.DoubleVar(value=p.sort_threshold)
-        self.v_crush = tk.DoubleVar(value=p.crush_bits)
-        self.v_solarize = tk.DoubleVar(value=p.solarize)
-        self.v_solarize_at = tk.DoubleVar(value=p.solarize_at)
-        self.v_invert = tk.DoubleVar(value=p.invert)
-        self.v_blend = tk.DoubleVar(value=round(p.blend * 100))
-        self.v_seed = tk.DoubleVar(value=p.seed)
+        # динамика
+        self.v_fx_comp = tk.DoubleVar(value=p.fx_comp)
+        self.v_fx_comp_thr = tk.DoubleVar(value=p.fx_comp_threshold)
+        self.v_fx_sat = tk.DoubleVar(value=p.fx_saturator)
+        self.v_fx_dist = tk.DoubleVar(value=p.fx_distortion)
+        # форманта
+        self.v_fx_formant = tk.DoubleVar(value=p.fx_formant)
+        # модуляция
+        self.v_fx_chorus = tk.DoubleVar(value=p.fx_chorus)
+        self.v_fx_chorus_rate = tk.DoubleVar(value=p.fx_chorus_rate)
+        self.v_fx_flanger = tk.DoubleVar(value=p.fx_flanger)
+        self.v_fx_flanger_rate = tk.DoubleVar(value=p.fx_flanger_rate)
+        self.v_fx_phaser = tk.DoubleVar(value=p.fx_phaser)
+        self.v_fx_phaser_rate = tk.DoubleVar(value=p.fx_phaser_rate)
+        self.v_fx_ring = tk.DoubleVar(value=p.fx_ring)
+        self.v_fx_ring_freq = tk.DoubleVar(value=p.fx_ring_freq)
+        # пространство
+        self.v_fx_delay = tk.DoubleVar(value=p.fx_delay)
+        self.v_fx_delay_time = tk.DoubleVar(value=p.fx_delay_time)
+        self.v_fx_delay_fb = tk.DoubleVar(value=p.fx_delay_feedback)
+        self.v_fx_reverb = tk.DoubleVar(value=p.fx_reverb)
+        self.v_fx_reverb_size = tk.DoubleVar(value=p.fx_reverb_size)
         # jpeg
         self.v_jq = tk.DoubleVar(value=p.jpeg_quality)
         self.v_jpasses = tk.DoubleVar(value=p.jpeg_passes)
@@ -578,18 +564,17 @@ class App(tk.Tk):
         self._numeric_vars = (
             self.v_bitrate, self.v_split, self.v_block_side, self.v_posterize,
             self.v_dither, self.v_noise, self.v_gain, self.v_cut,
-            self.v_corrupt, self.v_passes, self.v_shift, self.v_block,
-            self.v_jitter, self.v_wave_amp, self.v_wave_freq, self.v_chroma,
-            self.v_ghost, self.v_ghost_delay, self.v_scan, self.v_scan_block,
-            self.v_mosaic, self.v_mosaic_shift, self.v_sort, self.v_sort_thr,
-            self.v_crush, self.v_solarize, self.v_solarize_at, self.v_invert,
-            self.v_blend, self.v_seed, self.v_jq, self.v_jpasses, self.v_vbrq,
-            self.v_fx_dist, self.v_fx_delay, self.v_fx_delay_time,
-            self.v_fx_delay_fb, self.v_fx_reverb, self.v_fx_reverb_size,
-            self.v_fx_pitch, self.v_fx_comp, self.v_fx_comp_thr,
-            self.v_fx_chorus, self.v_fx_chorus_rate, self.v_fx_ring,
-            self.v_fx_ring_freq, self.v_eq_60, self.v_eq_170, self.v_eq_400,
-            self.v_eq_1000, self.v_eq_3000, self.v_eq_8000,
+            self.v_corrupt, self.v_passes, self.v_crush, self.v_seed,
+            self.v_jq, self.v_jpasses, self.v_vbrq,
+            self.v_eq_60, self.v_eq_170, self.v_eq_400, self.v_eq_1000,
+            self.v_eq_3000, self.v_eq_8000,
+            self.v_fx_comp, self.v_fx_comp_thr, self.v_fx_sat, self.v_fx_dist,
+            self.v_fx_formant,
+            self.v_fx_chorus, self.v_fx_chorus_rate, self.v_fx_flanger,
+            self.v_fx_flanger_rate, self.v_fx_phaser, self.v_fx_phaser_rate,
+            self.v_fx_ring, self.v_fx_ring_freq,
+            self.v_fx_delay, self.v_fx_delay_time, self.v_fx_delay_fb,
+            self.v_fx_reverb, self.v_fx_reverb_size,
         )
         for var in self._numeric_vars:
             var.trace_add("write", lambda *_: self._on_param())
@@ -665,7 +650,7 @@ class App(tk.Tk):
 
         self.preview.set_placeholder(
             "Откройте изображение кнопкой «Открыть…»\n\n"
-            "Начните с пресета «Срыв строк».")
+            "Начните с пресета «Мрамор».")
 
     def _section(self, parent: tk.Frame, title: str, subtitle: str = "",
                  badge: tuple[str, str] | None = None,
@@ -692,6 +677,11 @@ class App(tk.Tk):
                           width=width, state="readonly")
         cb.pack(side="right")
         return cb
+
+    def _note(self, parent, text: str) -> None:
+        tk.Label(parent, text=text, bg=PANEL, fg=DIM, font=(FONT, 8),
+                 wraplength=296, justify="left", anchor="w").pack(
+                     fill="x", padx=16, pady=(4, 0))
 
     def _build_controls(self, parent: tk.Frame) -> None:
         sec = self._section(parent, "Пресеты", open=True)
@@ -726,9 +716,8 @@ class App(tk.Tk):
             wraplength=296, anchor="w")
         self._refresh_user_presets()
 
-        # ---------- ДО КОДЕКА ----------
-        b = self._section(parent, "Поток mp3", subtitle="до кодека",
-                          open=True).body
+        # ---------- поток и кодек ----------
+        b = self._section(parent, "Поток mp3", open=True).body
         self._slider(b, "Битрейт, кбит/с", self.v_bitrate, 8, 320, 8,
                      hint="Меньше — сильнее разрушение")
         self._combo(b, "Частота, Гц", self.v_sr,
@@ -748,17 +737,101 @@ class App(tk.Tk):
                      hint="Работает при VBR: 0 — лучшее качество, 9 — хуже",
                      key="vbrq")
 
-        # эхо и реверб — эффекты «педали» над сигналом ДО mp3
-        b = self._section(parent, "Аудио-эффекты", subtitle="до кодека",
-                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
-        tk.Label(b, text="Сигнал здесь — сами пиксели, поэтому эффекты меняют "
-                         "тон и размазывают картинку. Дальше это пережимает "
-                         "mp3.", bg=PANEL, fg=DIM, font=(FONT, 8),
-                 wraplength=296, justify="left", anchor="w").pack(
-                     fill="x", padx=16, pady=(4, 0))
+        # ---------- раскладка и подготовка сигнала ----------
+        b = self._section(parent, "Раскладка пикселей", open=True).body
+        self._combo(b, "Режим", self.v_mode, list(MODES.values()))
+        self._combo(b, "Порядок", self.v_layout, list(LAYOUTS.values()))
+        self._slider(b, "Сторона плитки, % ширины", self.v_block_side, 1, 30, 1,
+                     hint="Работает при порядке «блоками»: артефакты "
+                          "локализуются в квадратах")
+        self._note(b, "Порядок обхода решает, выживет ли цвет: «по каналам» "
+                      "его сохраняет, «RGB подряд» уводит в серый.")
+
+        b = self._section(parent, "Подготовка сигнала", open=True).body
+        self._slider(b, "Постеризация, уровней", self.v_posterize, 0, 8, 1,
+                     hint="0 — выкл. Мало уровней — плакат", key="posterize")
+        self._slider(b, "Дизеринг, %", self.v_dither, 0, 100, 1,
+                     hint="Разбивает ступени постеризации в зерно",
+                     key="dither")
+        self._slider(b, "Бит на канал", self.v_crush, 1, 8, 1,
+                     hint="Меньше — грубее лестница уровней")
+        self._slider(b, "Амплитуда, %", self.v_gain, 5, 100, 1,
+                     hint="Тише сигнал — мягче звон кодека")
+        self._slider(b, "Шум перед кодеком", self.v_noise, 0, 40, 1,
+                     hint="Кодек тратит биты на зерно, детали уходят")
+
+        # ---------- подпись: всё дальше — до кодека ----------
+        tk.Label(parent, text="ЭФФЕКТЫ ДО КОДЕКА", bg=PANEL, fg=ACCENT,
+                 font=(FONT, 8, "bold"), anchor="w").pack(
+                     fill="x", padx=14, pady=(16, 0))
+        tk.Label(parent, text="Сигнал здесь — сами пиксели. Всё это меняет "
+                              "поток, который потом пережимает mp3.",
+                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=300,
+                 justify="left", anchor="w").pack(fill="x", padx=14,
+                                                  pady=(2, 0))
+
+        b = self._section(parent, "Эквалайзер", subtitle="6 полос", open=True).body
+        self._note(b, "Усиление в дБ на полосе. Плюс — подчёркивает частоту, "
+                      "минус — убирает. Крайние полосы сильнее всего меняют "
+                      "картинку.")
+        self._slider(b, "60 Гц", self.v_eq_60, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "170 Гц", self.v_eq_170, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "400 Гц", self.v_eq_400, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "1 кГц", self.v_eq_1000, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "3 кГц", self.v_eq_3000, -18, 18, 1, fmt="{:+.0f} дБ")
+        self._slider(b, "8 кГц", self.v_eq_8000, -18, 18, 1, fmt="{:+.0f} дБ")
+
+        b = self._section(parent, "Динамика", open=False).body
+        self._note(b, "Компрессор прижимает громкое, сатуратор добавляет "
+                      "тёплый перегруз, дисторшн — жёсткий.")
+        self._slider(b, "Компрессия, %", self.v_fx_comp, 0, 100, 1,
+                     hint="Прижимает громкое, подтягивает тихое — ровнее тон",
+                     key="fx_comp")
+        self._slider(b, "Порог компрессора, %", self.v_fx_comp_thr, 0, 100, 1,
+                     hint="Ниже порог — сильнее прижимает", key="fx_comp_thr")
+        self._slider(b, "Сатурация, %", self.v_fx_sat, 0, 100, 1,
+                     hint="Мягкий асимметричный перегруз — цвет густеет",
+                     key="fx_sat")
         self._slider(b, "Дисторшн, %", self.v_fx_dist, 0, 100, 1,
-                     hint="Драйв и мягкое ограничение сигнала — контраст и цвет",
+                     hint="Драйв и жёсткое ограничение — контраст и грязь",
                      key="fx_dist")
+
+        b = self._section(parent, "Форманта", open=False).body
+        self._note(b, "Сдвиг спектральной оболочки: меняет масштаб зерна, не "
+                      "растягивая картинку. Минус — цвет «мокрый», плюс — "
+                      "сухой и зернистый.")
+        self._slider(b, "Сдвиг форманты, %", self.v_fx_formant, -100, 100, 1,
+                     fmt="{:+.0f}", hint="±100 — сдвиг на октаву",
+                     key="fx_formant")
+
+        b = self._section(parent, "Модуляция", open=False).body
+        self._note(b, "Всё «плавающее»: хорус двоит контуры, фленжер даёт "
+                      "гребёнку, фейзер — бегущие провалы, ринг — "
+                      "интерференцию полосами.")
+        self._slider(b, "Хорус, %", self.v_fx_chorus, 0, 100, 1,
+                     hint="Дрожание и двоение линий", key="fx_chorus")
+        self._slider(b, "Скорость хоруса, %", self.v_fx_chorus_rate, 0, 100, 1,
+                     key="fx_chorus_rate")
+        self._slider(b, "Фленжер, %", self.v_fx_flanger, 0, 100, 1,
+                     hint="Короткая плавающая задержка — поперечные полосы",
+                     key="fx_flanger")
+        self._slider(b, "Скорость фленжера, %", self.v_fx_flanger_rate, 0, 100,
+                     1, key="fx_flanger_rate")
+        self._slider(b, "Фейзер, %", self.v_fx_phaser, 0, 100, 1,
+                     hint="Бегущие провалы в спектре — цвет плывёт",
+                     key="fx_phaser")
+        self._slider(b, "Скорость фейзера, %", self.v_fx_phaser_rate, 0, 100, 1,
+                     key="fx_phaser_rate")
+        self._slider(b, "Ринг-модуляция, %", self.v_fx_ring, 0, 100, 1,
+                     hint="Металлический тон и цветовые искажения",
+                     key="fx_ring")
+        self._slider(b, "Несущая, Гц", self.v_fx_ring_freq, 1, 500, 1,
+                     hint="Низкие частоты — широкие полосы, высокие — рябь",
+                     key="fx_ring_freq")
+
+        b = self._section(parent, "Пространство", open=False).body
+        self._note(b, "Дилей повторяет сигнал со сдвигом во времени, реверб "
+                      "размазывает его в диффузный хвост.")
         self._slider(b, "Дилей, %", self.v_fx_delay, 0, 100, 1,
                      hint="Эхо: сигнал повторяется со сдвигом — двойные контуры",
                      key="fx_delay")
@@ -772,151 +845,25 @@ class App(tk.Tk):
         self._slider(b, "Размер реверба, %", self.v_fx_reverb_size, 0, 100, 1,
                      key="fx_reverb_size")
 
-        b = self._section(parent, "Питч и компрессор", subtitle="до кодека",
-                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
-        tk.Label(b, text="Питч меняет «высоту» сигнала из пикселей — а значит "
-                         "масштаб и частоту цветовых переходов.",
-                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
-                 justify="left", anchor="w").pack(fill="x", padx=16, pady=(4, 0))
-        self._slider(b, "Питч, полутона", self.v_fx_pitch, -24, 24, 1,
-                     hint="±12 — октава. Минус — ниже, плюс — выше",
-                     key="fx_pitch")
-        self._slider(b, "Компрессия, %", self.v_fx_comp, 0, 100, 1,
-                     hint="Прижимает громкое, подтягивает тихое — ровнее тон",
-                     key="fx_comp")
-        self._slider(b, "Порог компрессора, %", self.v_fx_comp_thr, 0, 100, 1,
-                     hint="Ниже порог — сильнее прижимает", key="fx_comp_thr")
+        # ---------- подпись: всё дальше — до кодека ----------
 
-        b = self._section(parent, "Эквалайзер", subtitle="6 полос, до кодека",
-                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
-        tk.Label(b, text="Усиление в дБ на полосе. Плюс — подчёркивает "
-                         "частоту, минус — убирает. Крайние полосы сильнее "
-                         "всего меняют картинку.",
-                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
-                 justify="left", anchor="w").pack(fill="x", padx=16, pady=(4, 0))
-        self._slider(b, "60 Гц", self.v_eq_60, -18, 18, 1, fmt="{:+.0f} дБ")
-        self._slider(b, "170 Гц", self.v_eq_170, -18, 18, 1, fmt="{:+.0f} дБ")
-        self._slider(b, "400 Гц", self.v_eq_400, -18, 18, 1, fmt="{:+.0f} дБ")
-        self._slider(b, "1 кГц", self.v_eq_1000, -18, 18, 1, fmt="{:+.0f} дБ")
-        self._slider(b, "3 кГц", self.v_eq_3000, -18, 18, 1, fmt="{:+.0f} дБ")
-        self._slider(b, "8 кГц", self.v_eq_8000, -18, 18, 1, fmt="{:+.0f} дБ")
-
-        b = self._section(parent, "Хорус и ринг", subtitle="до кодека",
-                          badge=("ЭКСПЕРИМЕНТ", WARN), open=False).body
-        tk.Label(b, text="Хорус «удваивает» контуры с плавающей задержкой. "
-                         "Ринг-модуляция умножает сигнал на несущую — "
-                         "интерференция полосами.",
-                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
-                 justify="left", anchor="w").pack(fill="x", padx=16, pady=(4, 0))
-        self._slider(b, "Хорус, %", self.v_fx_chorus, 0, 100, 1,
-                     hint="Дрожание и двоение линий", key="fx_chorus")
-        self._slider(b, "Скорость хоруса, %", self.v_fx_chorus_rate, 0, 100, 1,
-                     key="fx_chorus_rate")
-        self._slider(b, "Ринг-модуляция, %", self.v_fx_ring, 0, 100, 1,
-                     hint="Металлический тон и цветовые искажения",
-                     key="fx_ring")
-        self._slider(b, "Несущая, Гц", self.v_fx_ring_freq, 1, 500, 1,
-                     hint="Низкие частоты — широкие полосы, высокие — рябь",
-                     key="fx_ring_freq")
-
-        b = self._section(parent, "Раскладка пикселей", subtitle="до кодека",
-                          open=True).body
-        self._combo(b, "Режим", self.v_mode, list(MODES.values()))
-        self._combo(b, "Порядок", self.v_layout, list(LAYOUTS.values()))
-        self._slider(b, "Сторона плитки, % ширины", self.v_block_side, 1, 30, 1,
-                     hint="Работает при порядке «блоками»: артефакты "
-                          "локализуются в квадратах")
-        tk.Label(b, text="Порядок обхода решает, выживет ли цвет: «по каналам» "
-                         "его сохраняет, «RGB подряд» уводит в серый.",
-                 bg=PANEL, fg=DIM, font=(FONT, 8), wraplength=296,
-                 justify="left", anchor="w").pack(fill="x", padx=16,
-                                                  pady=(6, 0))
-
-        b = self._section(parent, "Подготовка сигнала", open=True).body
-        self._slider(b, "Постеризация, уровней", self.v_posterize, 0, 8, 1,
-                     hint="0 — выкл. Мало уровней — плакат", key="posterize")
-        self._slider(b, "Дизеринг, %", self.v_dither, 0, 100, 1,
-                     hint="Разбивает ступени постеризации в зерно",
-                     key="dither")
-        self._slider(b, "Шум перед кодеком", self.v_noise, 0, 40, 1,
-                     hint="Кодек тратит биты на зерно, детали уходят")
-        self._slider(b, "Амплитуда, %", self.v_gain, 5, 100, 1,
-                     hint="Тише сигнал — мягче звон кодека")
+        b = self._section(parent, "Кодек", open=True).body
+        self._note(b, "Сигнал уже собран: здесь он уходит в mp3, а эти ручки "
+                      "ломают сжатый поток на выходе.")
         self._slider(b, "Проходов mp3", self.v_passes, 1, 6, 1,
                      hint="Каждый проход наращивает разрушение")
-
-        # ---------- КОДЕК ----------
-        b = self._section(parent, "Кодек", subtitle="mp3", open=True).body
         self._slider(b, "Обрезка потока, %", self.v_cut, 0, 90, 1,
                      hint="Ломает синхронизацию декодера — «плашки»")
         self._slider(b, "Повредить байты mp3, %", self.v_corrupt, 0, 10, 0.1,
                      fmt="{:.1f}",
                      hint="Портит случайные байты сжатого потока")
 
-        # ---------- ПОСЛЕ КОДЕКА (пост-обработка) ----------
-        b = self._section(parent, "Сдвиг строк", subtitle="после кодека",
-                          badge=("ПОСТ", POST), open=True).body
-        self._slider(b, "Сдвиг, % ширины", self.v_shift, -40, 40, 0.5,
-                     fmt="{:.1f}",
-                     hint="9 — диагональные срывы, 2.5 — широкие полосы",
-                     key="shift")
-        self._slider(b, "Высота блока, % высоты", self.v_block, 0.2, 60, 0.2,
-                     fmt="{:.1f}", hint="Больше — полосы шире и реже",
-                     key="block")
-        self._slider(b, "Разброс, % ширины", self.v_jitter, 0, 30, 0.5,
-                     fmt="{:.1f}", hint="Случайный сдвиг каждого блока — «рвань»")
-
-        b = self._section(parent, "Волна и развёртка", subtitle="после кодека",
-                          badge=("ПОСТ", POST), open=True).body
-        self._slider(b, "Амплитуда волны, %", self.v_wave_amp, 0, 20, 0.5,
-                     fmt="{:.1f}", hint="Строки плывут синусоидой",
-                     key="wave_amp")
-        self._slider(b, "Частота волны", self.v_wave_freq, 0.2, 20, 0.2,
-                     fmt="{:.1f}", hint="Сколько волн по высоте", key="wave_freq")
-        self._slider(b, "Сдвиг развёртки, строк", self.v_scan, -32, 32, 1,
-                     hint="Вертикальный сбой синхронизации", key="scan")
-        self._slider(b, "Высота полосы, % высоты", self.v_scan_block, 0.5, 30,
-                     0.5, fmt="{:.1f}", key="scan_block")
-
-        b = self._section(parent, "Плитка", subtitle="после кодека",
-                          badge=("ПОСТ", POST), open=True).body
-        self._slider(b, "Размер плитки, % ширины", self.v_mosaic, 0, 25, 0.5,
-                     fmt="{:.1f}",
-                     hint="0 — выкл. Каждая плитка берёт цвет со сдвигом",
-                     key="mosaic")
-        self._slider(b, "Разброс плиток, % ширины", self.v_mosaic_shift, 0, 30,
-                     0.5, fmt="{:.1f}", key="mosaic_shift")
-
-        b = self._section(parent, "Цвет", subtitle="после кодека",
-                          badge=("ПОСТ", POST), open=True).body
-        self._slider(b, "Сортировка пикселей, %", self.v_sort, 0, 100, 1,
-                     hint="Полосы вытянутого цвета по строкам", key="sort")
-        self._slider(b, "Порог сортировки, %", self.v_sort_thr, 0, 100, 1,
-                     hint="Сортируются только пиксели ярче порога",
-                     key="sort_thr")
-        self._slider(b, "Хрома. аберрация, %", self.v_chroma, -12, 12, 0.5,
-                     fmt="{:.1f}", hint="R и B разъезжаются в стороны")
-        self._slider(b, "Призрак, %", self.v_ghost, 0, 100, 1,
-                     hint="Светлые шлейфы вправо", key="ghost")
-        self._slider(b, "Задержка призрака, %", self.v_ghost_delay, 0.5, 15,
-                     0.5, fmt="{:.1f}", key="ghost_delay")
-        self._slider(b, "Бит на канал", self.v_crush, 1, 8, 1,
-                     hint="Меньше — грубее лестница уровней")
-        self._slider(b, "Соляризация, %", self.v_solarize, 0, 100, 1,
-                     hint="Инверсия ярких участков", key="solarize")
-        self._slider(b, "Порог соляризации, %", self.v_solarize_at, 0, 100, 1,
-                     key="solarize_at")
-        self._slider(b, "Инверсия, %", self.v_invert, 0, 100, 1)
-
         b = self._section(parent, "Общее", open=True).body
-        self._slider(b, "Смешать с исходником, %", self.v_blend, 0, 100, 1,
-                     hint="50 — полупрозрачный глитч")
         self._slider(b, "Seed", self.v_seed, 0, 9999, 1,
                      hint="Фиксирует случайный разброс")
 
         # ---------- ВЫВОД ----------
-        b = self._section(parent, "Финальный jpeg", subtitle="вывод",
-                          open=True).body
+        b = self._section(parent, "Финальный jpeg", open=True).body
         self._slider(b, "Качество", self.v_jq, 10, 100, 1)
         self._slider(b, "Перекодирований", self.v_jpasses, 1, 6, 1,
                      hint="Свои артефакты поверх mp3")
@@ -987,44 +934,31 @@ class App(tk.Tk):
             stream_cut=float(self.v_cut.get()) / 100.0,
             corrupt=float(self.v_corrupt.get()),
             passes=int(self.v_passes.get()),
-            fx_distortion=float(self.v_fx_dist.get()),
-            fx_delay=float(self.v_fx_delay.get()),
-            fx_delay_time=float(self.v_fx_delay_time.get()),
-            fx_delay_feedback=float(self.v_fx_delay_fb.get()),
-            fx_reverb=float(self.v_fx_reverb.get()),
-            fx_reverb_size=float(self.v_fx_reverb_size.get()),
-            fx_pitch=float(self.v_fx_pitch.get()),
-            fx_comp=float(self.v_fx_comp.get()),
-            fx_comp_threshold=float(self.v_fx_comp_thr.get()),
-            fx_chorus=float(self.v_fx_chorus.get()),
-            fx_chorus_rate=float(self.v_fx_chorus_rate.get()),
-            fx_ring=float(self.v_fx_ring.get()),
-            fx_ring_freq=float(self.v_fx_ring_freq.get()),
             eq_60=float(self.v_eq_60.get()),
             eq_170=float(self.v_eq_170.get()),
             eq_400=float(self.v_eq_400.get()),
             eq_1000=float(self.v_eq_1000.get()),
             eq_3000=float(self.v_eq_3000.get()),
             eq_8000=float(self.v_eq_8000.get()),
-            shift=float(self.v_shift.get()),
-            block=float(self.v_block.get()),
-            jitter=float(self.v_jitter.get()),
-            wave_amp=float(self.v_wave_amp.get()),
-            wave_freq=float(self.v_wave_freq.get()),
-            chroma=float(self.v_chroma.get()),
-            ghost=float(self.v_ghost.get()),
-            ghost_delay=float(self.v_ghost_delay.get()),
-            scan=int(self.v_scan.get()),
-            scan_block=float(self.v_scan_block.get()),
-            mosaic=float(self.v_mosaic.get()),
-            mosaic_shift=float(self.v_mosaic_shift.get()),
-            sort_amount=float(self.v_sort.get()),
-            sort_threshold=float(self.v_sort_thr.get()),
+            fx_comp=float(self.v_fx_comp.get()),
+            fx_comp_threshold=float(self.v_fx_comp_thr.get()),
+            fx_saturator=float(self.v_fx_sat.get()),
+            fx_distortion=float(self.v_fx_dist.get()),
+            fx_formant=float(self.v_fx_formant.get()),
+            fx_chorus=float(self.v_fx_chorus.get()),
+            fx_chorus_rate=float(self.v_fx_chorus_rate.get()),
+            fx_flanger=float(self.v_fx_flanger.get()),
+            fx_flanger_rate=float(self.v_fx_flanger_rate.get()),
+            fx_phaser=float(self.v_fx_phaser.get()),
+            fx_phaser_rate=float(self.v_fx_phaser_rate.get()),
+            fx_ring=float(self.v_fx_ring.get()),
+            fx_ring_freq=float(self.v_fx_ring_freq.get()),
+            fx_delay=float(self.v_fx_delay.get()),
+            fx_delay_time=float(self.v_fx_delay_time.get()),
+            fx_delay_feedback=float(self.v_fx_delay_fb.get()),
+            fx_reverb=float(self.v_fx_reverb.get()),
+            fx_reverb_size=float(self.v_fx_reverb_size.get()),
             crush_bits=int(self.v_crush.get()),
-            solarize=float(self.v_solarize.get()),
-            solarize_at=float(self.v_solarize_at.get()),
-            invert=float(self.v_invert.get()),
-            blend=float(self.v_blend.get()) / 100.0,
             seed=int(self.v_seed.get()),
             jpeg_quality=int(self.v_jq.get()),
             jpeg_subsampling=sub,
@@ -1051,44 +985,32 @@ class App(tk.Tk):
             self.v_cut.set(round(p.stream_cut * 100))
             self.v_corrupt.set(p.corrupt)
             self.v_passes.set(p.passes)
-            self.v_fx_dist.set(p.fx_distortion)
-            self.v_fx_delay.set(p.fx_delay)
-            self.v_fx_delay_time.set(p.fx_delay_time)
-            self.v_fx_delay_fb.set(p.fx_delay_feedback)
-            self.v_fx_reverb.set(p.fx_reverb)
-            self.v_fx_reverb_size.set(p.fx_reverb_size)
-            self.v_fx_pitch.set(p.fx_pitch)
-            self.v_fx_comp.set(p.fx_comp)
-            self.v_fx_comp_thr.set(p.fx_comp_threshold)
-            self.v_fx_chorus.set(p.fx_chorus)
-            self.v_fx_chorus_rate.set(p.fx_chorus_rate)
-            self.v_fx_ring.set(p.fx_ring)
-            self.v_fx_ring_freq.set(p.fx_ring_freq)
+            self.v_crush.set(p.crush_bits)
             self.v_eq_60.set(p.eq_60)
             self.v_eq_170.set(p.eq_170)
             self.v_eq_400.set(p.eq_400)
             self.v_eq_1000.set(p.eq_1000)
             self.v_eq_3000.set(p.eq_3000)
             self.v_eq_8000.set(p.eq_8000)
-            self.v_shift.set(p.shift)
-            self.v_block.set(p.block)
-            self.v_jitter.set(p.jitter)
-            self.v_wave_amp.set(p.wave_amp)
-            self.v_wave_freq.set(p.wave_freq)
-            self.v_chroma.set(p.chroma)
-            self.v_ghost.set(p.ghost)
-            self.v_ghost_delay.set(p.ghost_delay)
-            self.v_scan.set(p.scan)
-            self.v_scan_block.set(p.scan_block)
-            self.v_mosaic.set(p.mosaic)
-            self.v_mosaic_shift.set(p.mosaic_shift)
-            self.v_sort.set(p.sort_amount)
-            self.v_sort_thr.set(p.sort_threshold)
-            self.v_crush.set(p.crush_bits)
-            self.v_solarize.set(p.solarize)
-            self.v_solarize_at.set(p.solarize_at)
-            self.v_invert.set(p.invert)
-            self.v_blend.set(round(p.blend * 100))
+            self.v_fx_comp.set(p.fx_comp)
+            self.v_fx_comp_thr.set(p.fx_comp_threshold)
+            self.v_fx_sat.set(p.fx_saturator)
+            self.v_fx_dist.set(p.fx_distortion)
+            self.v_fx_formant.set(p.fx_formant)
+            self.v_fx_chorus.set(p.fx_chorus)
+            self.v_fx_chorus_rate.set(p.fx_chorus_rate)
+            self.v_fx_flanger.set(p.fx_flanger)
+            self.v_fx_flanger_rate.set(p.fx_flanger_rate)
+            self.v_fx_phaser.set(p.fx_phaser)
+            self.v_fx_phaser_rate.set(p.fx_phaser_rate)
+            self.v_fx_ring.set(p.fx_ring)
+            self.v_fx_ring_freq.set(p.fx_ring_freq)
+            self.v_fx_delay.set(p.fx_delay)
+            self.v_fx_delay_time.set(p.fx_delay_time)
+            self.v_fx_delay_fb.set(p.fx_delay_feedback)
+            self.v_fx_reverb.set(p.fx_reverb)
+            self.v_fx_reverb_size.set(p.fx_reverb_size)
+            self.v_seed.set(p.seed)
             self.v_jq.set(p.jpeg_quality)
             self.v_jpasses.set(p.jpeg_passes)
             self.v_subsample.set(SUBSAMPLINGS[p.jpeg_subsampling])
@@ -1228,23 +1150,17 @@ class App(tk.Tk):
     def _update_dependencies(self) -> None:
         """Приглушает подползунки, чей основной эффект сейчас выключен."""
         refs = self._slider_refs
-        # для знаковых параметров (shift, scan) важен модуль, а не знак
         pairs = (
             ("dither", lambda: self.v_posterize.get() >= 2),
-            ("block", lambda: abs(self.v_shift.get()) > 0.001),
-            ("wave_freq", lambda: self.v_wave_amp.get() > 0.001),
-            ("scan_block", lambda: abs(self.v_scan.get()) > 0.001),
-            ("ghost_delay", lambda: self.v_ghost.get() > 0.001),
-            ("mosaic_shift", lambda: self.v_mosaic.get() > 0.001),
-            ("sort_thr", lambda: self.v_sort.get() > 0.001),
-            ("solarize_at", lambda: self.v_solarize.get() > 0.001),
             ("vbrq", lambda: bool(self.v_vbr.get())),
+            ("fx_comp_thr", lambda: self.v_fx_comp.get() > 0.001),
+            ("fx_chorus_rate", lambda: self.v_fx_chorus.get() > 0.001),
+            ("fx_flanger_rate", lambda: self.v_fx_flanger.get() > 0.001),
+            ("fx_phaser_rate", lambda: self.v_fx_phaser.get() > 0.001),
+            ("fx_ring_freq", lambda: self.v_fx_ring.get() > 0.001),
             ("fx_delay_time", lambda: self.v_fx_delay.get() > 0.001),
             ("fx_delay_fb", lambda: self.v_fx_delay.get() > 0.001),
             ("fx_reverb_size", lambda: self.v_fx_reverb.get() > 0.001),
-            ("fx_comp_thr", lambda: self.v_fx_comp.get() > 0.001),
-            ("fx_chorus_rate", lambda: self.v_fx_chorus.get() > 0.001),
-            ("fx_ring_freq", lambda: self.v_fx_ring.get() > 0.001),
         )
         for key, is_active in pairs:
             slider = refs.get(key)

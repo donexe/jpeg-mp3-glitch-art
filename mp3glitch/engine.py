@@ -1,5 +1,9 @@
 """Ядро: пиксели → PCM → MP3 → PCM → пиксели.
 
+Вся обработка идёт над аудиопотоком до кодека — «педалборда» перед mp3.
+Никакой пост-обработки поверх картинки: если нужно наложить что-то ещё,
+это делается отдельно, в графическом редакторе.
+
 Порядок важен: изображение декодируется один раз, MP3-цикл не перемешивается
 с лишними JPEG-перекодированиями, финальный JPEG пишется ровно один раз
 (или N раз, если явно заданы повторные JPEG-проходы).
@@ -168,6 +172,7 @@ def _decode(mp3_path: Path, params: Params) -> tuple[np.ndarray, str | None]:
         warning = "декодер вернул неполный сэмпл"
     return np.frombuffer(raw, dtype="<i2").copy(), warning
 
+
 def _trim_stream(mp3_path: Path, fraction: float) -> None:
     """Обрезает хвост сжатого потока: провоцирует обрыв/консилмент декодера."""
     if fraction <= 0:
@@ -189,138 +194,7 @@ def _fit_length(pcm: np.ndarray, expected: int) -> tuple[np.ndarray, str | None]
     return out, msg
 
 
-def shift_rows(rgb: np.ndarray, shift: float, block: float = 2.0,
-               jitter: float = 0.0, seed: int = 1234) -> np.ndarray:
-    """Сдвигает блоки строк по горизонтали, с заворотом внутри строки.
-
-    Значения заданы в процентах, чтобы превью и экспорт выглядели одинаково
-    независимо от разрешения: shift и jitter — доля ширины, block — доля
-    высоты. Сдвиг на 1 байт проворачивает цвет R→G→B, на 3 возвращает его
-    на место, а промежуточные значения дают цветные срывы.
-    """
-    if not shift and not jitter:
-        return rgb
-    h, w, c = rgb.shape
-    row_bytes = w * c
-    block_rows = max(1, int(round(h * block / 100.0)))
-    shift_px = int(round(w * shift / 100.0))
-    jitter_px = int(round(w * jitter / 100.0))
-
-    nblocks = (h + block_rows - 1) // block_rows
-    extra = np.zeros(nblocks, dtype=np.int64)
-    if jitter_px:
-        rng = np.random.default_rng(seed)
-        extra = rng.integers(-jitter_px, jitter_px + 1, size=nblocks) * c
-
-    flat = rgb.reshape(h, row_bytes)
-    out = np.empty_like(flat)
-    for b in range(nblocks):
-        i0 = b * block_rows
-        i1 = min(h, i0 + block_rows)
-        k = (b * shift_px * c + int(extra[b])) % row_bytes
-        if k:
-            out[i0:i1] = np.roll(flat[i0:i1], k, axis=1)
-        else:
-            out[i0:i1] = flat[i0:i1]
-    return out.reshape(h, w, c)
-
-
-# ------------------------------------------------------ геометрия картинки ---
-def wave_shift(rgb: np.ndarray, amp: float, freq: float,
-               phase: float = 0.0) -> np.ndarray:
-    """Синусоидальный сдвиг строк — «поплывшая кассета»."""
-    if not amp:
-        return rgb
-    h, w, c = rgb.shape
-    amp_px = w * amp / 100.0
-    rows = np.arange(h, dtype=np.float64) / max(1, h)
-    offs = (np.sin(rows * freq * 2.0 * np.pi + phase) * amp_px).astype(np.int64) * c
-    flat = rgb.reshape(h, w * c)
-    cols = (np.arange(w * c, dtype=np.int64)[None, :] - offs[:, None]) % (w * c)
-    return flat[np.arange(h)[:, None], cols].reshape(h, w, c)
-
-
-def chroma_split(rgb: np.ndarray, amount: float) -> np.ndarray:
-    """Разводит R и B в противоположные стороны — хроматическая аберрация."""
-    if not amount:
-        return rgb
-    h, w, c = rgb.shape
-    dx = int(round(w * abs(amount) / 100.0))
-    if not dx:
-        return rgb
-    dx = min(dx, w - 1)
-    sign = 1 if amount > 0 else -1
-    out = rgb.copy()
-    out[..., 0] = np.roll(rgb[..., 0], dx * sign, axis=1)
-    out[..., 2] = np.roll(rgb[..., 2], -dx * sign, axis=1)
-    return out
-
-
-def ghost_trail(rgb: np.ndarray, strength: float, delay: float) -> np.ndarray:
-    """Светлый шлейф вправо: несколько ослабленных копий со сдвигом."""
-    if not strength:
-        return rgb
-    h, w, c = rgb.shape
-    dx = max(1, int(round(w * delay / 100.0)))
-    acc = rgb.astype(np.float32)
-    weight = float(strength) / 100.0
-    taps = 6
-    for i in range(1, taps + 1):
-        shifted = np.roll(rgb, dx * i, axis=1).astype(np.float32)
-        acc += shifted * (weight / taps) * (1.0 - i / (taps + 2))
-    np.clip(acc, 0, 255, out=acc)
-    return acc.astype(np.uint8)
-
-
-def vertical_scan(rgb: np.ndarray, shift_rows_px: int,
-                  block: float) -> np.ndarray:
-    """Вертикальный сдвиг полос — сбой синхронизации развёртки."""
-    if not shift_rows_px:
-        return rgb
-    h, w, c = rgb.shape
-    block_rows = max(1, int(round(h * block / 100.0)))
-    out = rgb.copy()
-    for b, i0 in enumerate(range(0, h, block_rows)):
-        i1 = min(h, i0 + block_rows)
-        k = (b * shift_rows_px * c) % (w * c)
-        if k:
-            out[i0:i1] = np.roll(rgb[i0:i1].reshape(i1 - i0, w * c), k,
-                                 axis=1).reshape(i1 - i0, w, c)
-    return out
-
-
-def mosaic(rgb: np.ndarray, side_pct: float, shift_pct: float,
-           seed: int = 1234) -> np.ndarray:
-    """Плитка: каждый блок получает средний цвет смещённой области.
-
-    Пикселизация сводит блок к одному цвету, а сдвиг выбирает, из какого
-    места картинки этот цвет брать. Так границы плиток рвутся и картинка
-    рассыпается на квадраты, как в битом видеопотоке.
-    """
-    if side_pct <= 0:
-        return rgb
-    h, w, c = rgb.shape
-    side = max(2, int(round(w * side_pct / 100.0)))
-    rng = np.random.default_rng(seed)
-    max_shift = int(round(w * shift_pct / 100.0))
-    ny, nx = -(-h // side), -(-w // side)
-
-    out = np.empty_like(rgb)
-    for by in range(ny):
-        y0, y1 = by * side, min(h, (by + 1) * side)
-        for bx in range(nx):
-            x0, x1 = bx * side, min(w, (bx + 1) * side)
-            k = int(rng.integers(-max_shift, max_shift + 1)) if max_shift else 0
-            sx0 = min(max(0, x0 + k), max(0, w - (x1 - x0)))
-            sx1 = sx0 + (x1 - x0)
-            src = rgb[y0:y1, sx0:sx1]
-            if src.size:
-                out[y0:y1, x0:x1] = np.rint(
-                    src.mean(axis=(0, 1), dtype=np.float32)).astype(np.uint8)
-    return out
-
-
-# ------------------------------------------------------------ цвет и тон ---
+# ------------------------------------------------------------ цвет до кодека ---
 def posterize(rgb: np.ndarray, levels: int, dither: float,
               seed: int = 1234) -> np.ndarray:
     """Сводит канал к нескольким уровням; дизеринг разбивает ступени в зерно."""
@@ -344,73 +218,6 @@ def crush_bits(rgb: np.ndarray, bits: int) -> np.ndarray:
     out = ((rgb >> shift) << shift).astype(np.uint8)
     # расширяем обратно, чтобы картинка не стала тёмной
     return (out | (out >> shift)).astype(np.uint8)
-
-
-def solarize(rgb: np.ndarray, amount: float, threshold: float = 50.0) -> np.ndarray:
-    """Инвертирует только яркую часть — ядовитые контуры, как на плёнке.
-
-    Настоящая соляризация: пиксели выше порога яркости инвертируются,
-    остальные остаются как были. Порог в процентах, amount — сила эффекта.
-    """
-    if amount <= 0:
-        return rgb
-    src = rgb.astype(np.float32)
-    lum = np.where(src[..., 0:1] * 0.299 + src[..., 1:2] * 0.587
-                   + src[..., 2:3] * 0.114 > threshold / 100.0 * 255.0,
-                   1.0, 0.0)
-    inv = 255.0 - src
-    mix = src + (inv - src) * lum * (amount / 100.0)
-    np.clip(mix, 0, 255, out=mix)
-    return mix.astype(np.uint8)
-
-
-def invert_mix(rgb: np.ndarray, amount: float) -> np.ndarray:
-    if amount <= 0:
-        return rgb
-    src = rgb.astype(np.float32)
-    inv = 255.0 - src
-    mix = src + (inv - src) * (amount / 100.0)
-    np.clip(mix, 0, 255, out=mix)
-    return mix.astype(np.uint8)
-
-
-def pixel_sort(rgb: np.ndarray, amount: float, threshold: float,
-               seed: int = 1234) -> np.ndarray:
-    """Сортирует пиксели в строках по яркости — знаменитые «полосы».
-
-    Порог задаёт границу: пиксели ярче порога выстраиваются по порядку
-    яркости, остальные остаются на месте. Поэтому полосы получаются только
-    на светлых участках, а тёмные сохраняют форму.
-    """
-    if amount <= 0:
-        return rgb
-    h, w, c = rgb.shape
-    rng = np.random.default_rng(seed)
-    lum = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114],
-                                            dtype=np.float32)
-    cut = threshold / 100.0 * 255.0
-
-    flat = rgb.reshape(h, w * c)
-    out = flat.copy()
-    chosen = rng.random(h) < amount / 100.0
-
-    for y in np.nonzero(chosen)[0]:
-        mask = lum[y] > cut
-        if not mask.any():
-            continue
-        idx = np.nonzero(mask)[0]
-        order = idx[np.argsort(lum[y, idx], kind="stable")]
-        chunk = flat[y].reshape(w, c).copy()
-        chunk[idx] = flat[y].reshape(w, c)[order]
-        out[y] = chunk.reshape(-1)
-    return out.reshape(h, w, c)
-
-
-def blend_images(a: np.ndarray, b: np.ndarray, alpha: float) -> np.ndarray:
-    mix = a.astype(np.float32) * alpha + b.astype(np.float32) * (1.0 - alpha)
-    np.rint(mix, out=mix)
-    np.clip(mix, 0, 255, out=mix)
-    return mix.astype(np.uint8)
 
 
 # ------------------------------------------------------- аудио-эффекты до кодека ---
@@ -443,11 +250,21 @@ def _reverb(frames: np.ndarray, params: Params, sr: int,
     hi = max(int(sr * 0.016), int(sr * (0.016 + 0.24 * size)))
     delays = np.unique(rng.integers(int(sr * 0.006), hi + 1, size=24))
     wet = np.zeros_like(frames)
+    # Суммарное усиление отражений нормируется на 1: иначе при 24 отражениях
+    # сигнал складывается сам с собой и кадр просто вымывается в белое.
+    weights = np.array([0.72 ** j for j in range(len(delays))], np.float32)
+    norm = float(weights.sum()) or 1.0
     for j, dly in enumerate(delays):
         if dly >= n:
             continue
-        g = amount * (0.72 ** j) * (7.0 / len(delays))
+        g = amount * weights[j] / norm
         wet[dly:] += frames[: n - dly] * g
+    # возвращаем уровень «мокрого» к уровню сухого — тогда эффект только
+    # размывает, а не задирает яркость
+    wet_peak = float(np.percentile(np.abs(wet), 99.5))
+    dry_peak = float(np.percentile(np.abs(frames), 99.5))
+    if wet_peak > 1e-6 and dry_peak > 1e-6:
+        wet *= min(4.0, dry_peak / wet_peak)
     # размытие хвоста, чтобы это был реверб, а не отдельные щелчки
     k = max(8, int(sr * 0.004))
     kernel = np.ones(k, dtype=np.float32) / k
@@ -498,45 +315,96 @@ def _compressor(frames: np.ndarray, params: Params) -> np.ndarray:
     return frames * (1.0 - strength) + compressed * strength
 
 
-def _pitch_shift(frames: np.ndarray, params: Params,
-                 row_len: int = 0) -> np.ndarray:
-    """Сдвиг высоты тона: каждая строка потока пересэмплируется по X.
+def _saturator(frames: np.ndarray, params: Params) -> np.ndarray:
+    """Асимметричная сатурация — «тёплый» перегруз вместо жёсткого клиппинга.
 
-    Для звука питч — это частота; для потока пикселей частота — это то, как
-    быстро меняется сигнал вдоль строки. Поэтому сдвиг на полутоны задаёт
-    коэффициент 2^(полутона/12), которым строка растягивается или сжимается:
-    октава вверх — содержимое строки ужимается вдвое и повторяется дважды,
-    октава вниз — растягивается, кадр «зумится» по горизонтали.
-
-    Пиксели читаются как байты, поэтому дробный коэффициент дополнительно
-    смешивает соседние значения — цвет начинает «плыть», как у настоящего
-    расстроенного сигнала. Длина строки и кадра сохраняется точно: индексы
-    берутся по модулю строки, никакого сдвига накопить нельзя.
-
-    row_len — длина строки потока в сэмплах одного канала. Если она не
-    известна (крошечный кадр), питч работает по всему сигналу как по одной
-    длинной строке.
+    В отличие от дисторшна, кривая здесь не симметрична: к сигналу добавляется
+    постоянное смещение, ограничение срабатывает по-разному для плюса и минуса.
+    Отсюда чётные гармоники — в звуке это «лампа», в картинке цвет густеет,
+    а тени и света получают разный характер вместо одинакового перегруза.
     """
-    ratio = 2.0 ** (params.fx_pitch / 12.0)
+    amount = params.fx_saturator / 100.0
+    if amount <= 0:
+        return frames
+    # нормируем по фактическому пику сигнала: тогда кривая только меняет
+    # форму, но не задирает уровень — иначе кадр просто вымывается в белое
+    peak = float(np.percentile(np.abs(frames), 99.5))
+    if peak < 1e-5:
+        return frames
+    drive = 1.0 + amount * 11.0
+    bias = 0.25 * amount
+
+    def curve(x: np.ndarray) -> np.ndarray:
+        return np.tanh(x / peak * drive + bias) - np.tanh(bias)
+
+    # масштаб подбираем так, чтобы точка «пик» осталась на месте
+    scale = peak / max(float(curve(np.array([peak], np.float32))[0]), 1e-6)
+    shaped = curve(frames) * scale
+    return frames * (1.0 - amount) + shaped * amount
+
+
+def _formant_shift(frames: np.ndarray, params: Params, sr: int,
+                   row_len: int = 0) -> np.ndarray:
+    """Сдвиг формант — спектральной оболочки сигнала, без смены длины.
+
+    Если питч растягивает сигнал во времени (и картинка начинает двоиться),
+    то форманта двигает сами частоты: содержимое спектра переезжает по оси
+    частот, а позиция сэмплов остаётся на месте. Для картинки это значит, что
+    масштаб деталей меняется «внутри» цвета, а геометрия кадра не трогается.
+
+    Спектр считается ПОСТРОЧНО (row_len — длина строки потока в сэмплах).
+    Это принципиально: если взять FFT по всему потоку, сдвиг спектра
+    перепутает фазы между строками и кадр рассыплется в горизонтальную
+    гребёнку. Построчный FFT сохраняет каждую строку на своём месте.
+
+    ±100 % — сдвиг оболочки на октаву: вверх «сушит» и оголяет зерно кодека,
+    вниз «увлажняет» и размазывает цветовые переходы.
+    """
+    amount = params.fx_formant / 100.0
+    if abs(amount) < 0.01:
+        return frames
+    ratio = 2.0 ** amount
     n, ch = frames.shape
     span = row_len if 1 < row_len <= n else n
     rows = n // span
     usable = rows * span
-    if rows < 1 or abs(ratio - 1.0) < 1e-6:
+    if rows < 1:
         return frames
 
     body = frames[:usable].reshape(rows, span, ch)
+    spec = np.fft.rfft(body, axis=1)
+    mag = np.abs(spec)
+    phase = np.angle(spec)
 
-    # позиция источника вдоль строки; по модулю — чтобы не выйти за строку
-    idx = (np.arange(span, dtype=np.float64) * ratio) % span
-    base = np.floor(idx).astype(np.int64)
-    frac = (idx - base).astype(np.float32)[:, None]
-    nxt = (base + 1) % span
+    idx = np.arange(mag.shape[1], dtype=np.float64)
+    src = idx / ratio
+    warped = _interp_axis1(mag, src)
+    # постоянную составляющую оставляем как была, иначе кадр «всплывёт»
+    warped[:, 0, :] = mag[:, 0, :]
+    out = np.fft.irfft(warped * np.exp(1j * phase), n=span, axis=1)
 
-    out = body[:, base, :] * (1.0 - frac) + body[:, nxt, :] * frac
     result = frames.copy()
-    result[:usable] = out.reshape(usable, ch)
+    result[:usable] = out.astype(np.float32).reshape(usable, ch)
     return result
+
+
+def _interp_axis1(data: np.ndarray, positions: np.ndarray) -> np.ndarray:
+    """Линейная интерполяция 3D-массива (строки, частоты, каналы) по оси 1.
+
+    np.interp умеет только одномерные значения, поэтому индексы собираются
+    вручную: выборка по маске плюс смешивание с дробной частью.
+    """
+    nf = data.shape[1]
+    lo = np.floor(positions).astype(np.int64)
+    frac = (positions - lo).astype(np.float32)
+    hi = lo + 1
+    ok_lo = (lo >= 0) & (lo < nf)
+    ok_hi = (hi >= 0) & (hi < nf)
+    lo_c = np.clip(lo, 0, nf - 1)
+    hi_c = np.clip(hi, 0, nf - 1)
+    a = data[:, lo_c, :] * ok_lo[None, :, None]
+    b = data[:, hi_c, :] * ok_hi[None, :, None]
+    return a * (1.0 - frac)[None, :, None] + b * frac[None, :, None]
 
 
 def _chorus(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
@@ -564,6 +432,83 @@ def _chorus(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
     return out
 
 
+def _flanger(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
+    """Фленжер: очень короткая плавающая задержка, смешанная с сухим сигналом.
+
+    Задержка в доли миллисекунды — это уже не «эхо», а гребенчатый фильтр:
+    сухой и задержанный сигнал складываются с разной фазой, и по спектру
+    бегут провалы. В картинке это поперечные полосы, ползущие по кадру.
+    """
+    amount = params.fx_flanger / 100.0
+    if amount <= 0:
+        return frames
+    rate = 0.05 + params.fx_flanger_rate / 100.0 * 2.5    # Гц
+    n, ch = frames.shape
+    t = np.arange(n, dtype=np.float32) / sr
+    # Базовая задержка 2.5 мс, размах ±2 мс. Это принципиально: при задержке
+    # в доли миллисекунды провалы гребёнки встают на 2-3 кГц, где содержимое
+    # картинки уже пустое, и эффекта не видно. 2.5 мс даёт провалы в области
+    # 100-500 Гц — это как раз «тело» изображения, полосы становятся видны.
+    base = max(2.0, sr * 0.0025)
+    depth = max(1.0, sr * 0.0020)
+    lfo = np.sin(2.0 * np.pi * rate * t) * depth
+    out = frames.copy()
+    for c in range(ch):
+        pos = np.arange(n, dtype=np.float64) - (base + lfo)
+        idx = np.clip(pos, 0, n - 1)
+        wet = np.interp(idx, np.arange(n, dtype=np.float64),
+                        frames[:, c]).astype(np.float32)
+        # смешиваем близко к противофазе — так провалы получаются глубокими
+        out[:, c] = frames[:, c] * (1.0 - amount * 0.7) + wet * (amount * 0.9)
+    return out
+
+
+def _phaser(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
+    """Фейзер: каскад аллпассов с плавающей частотой, смешанный с сухим.
+
+    Настоящий фейзер — это цепочка аллпасс-фильтров, которая крутит фазу, не
+    трогая амплитуду. Сложенная с сухим сигналом, она даёт провалы, которые
+    стоят НЕ на гармонических частотах, а плывут по спектру вслед за LFO —
+    в отличие от фленжера, где провалы строго равномерные.
+
+    Считаем блоками с перекрытием: на каждый блок берём текущее положение LFO,
+    поворачиваем фазу спектра на отклик четырёх аллпассов и складываем окна.
+    """
+    amount = params.fx_phaser / 100.0
+    if amount <= 0:
+        return frames
+    rate = 0.05 + params.fx_phaser_rate / 100.0 * 2.0    # Гц
+    n, ch = frames.shape
+    size = 2048
+    if n < size * 2:
+        return frames
+    hop = size // 2
+    window = np.hanning(size).astype(np.float32)[:, None]
+    out = np.zeros_like(frames)
+    weight = np.zeros((n, 1), dtype=np.float32)
+    freqs = np.fft.rfftfreq(size, d=1.0 / sr)
+    # четыре аллпасса: фаза = -4·2·atan(f/fc)
+    stages = 4
+
+    for start in range(0, n - size + 1, hop):
+        centre = (start + size / 2.0) / sr
+        lfo = 0.5 + 0.5 * np.sin(2.0 * np.pi * rate * centre)
+        # частота среза гуляет от ~180 Гц до ~2.4 кГц
+        fc = 180.0 * (2400.0 / 180.0) ** lfo
+        with np.errstate(divide="ignore"):
+            phase = -stages * 2.0 * np.arctan(freqs / fc)
+        rot = np.exp(1j * phase)[:, None]
+        block = frames[start:start + size]
+        spec = np.fft.rfft(block * window, axis=0) * rot
+        wet = np.fft.irfft(spec, n=size, axis=0).astype(np.float32)
+        mixed = block * (1.0 - amount * 0.5) + wet * (amount * 0.8)
+        out[start:start + size] += mixed * window
+        weight[start:start + size] += window
+
+    weight[weight < 1e-6] = 1.0
+    return out / weight
+
+
 def _ring_mod(frames: np.ndarray, params: Params, sr: int) -> np.ndarray:
     """Ринг-модуляция: сигнал умножается на синус несущей.
 
@@ -582,13 +527,15 @@ def apply_audio_fx(pcm: np.ndarray, params: Params,
                    row_len: int = 0) -> np.ndarray:
     """Цепочка эффектов над PCM до mp3.
 
-    Порядок как в реальной педалборде: EQ → компрессор → питч → дисторшн →
-    хорус → ринг → дилей → реверб. Длина всегда сохраняется, чтобы сигнал
-    остался выровнен с картинкой. row_len — длина строки пикселей в потоке,
-    в сэмплах одного канала: по ней питч растягивает сигнал построчно.
+    Порядок как в реальной педалборде: EQ → компрессор → форманта → дисторшн
+    → сатуратор → хорус → фленжер → фейзер → ринг → дилей → реверб.
+    Длина всегда сохраняется, чтобы сигнал остался выровнен с картинкой.
+    row_len — длина строки пикселей в потоке, в сэмплах одного канала: по ней
+    форманта считает спектр построчно.
     """
-    active = (params.fx_distortion or params.fx_delay or params.fx_reverb
-              or params.fx_pitch or params.fx_comp or params.fx_chorus
+    active = (params.fx_distortion or params.fx_saturator or params.fx_delay
+              or params.fx_reverb or params.fx_formant or params.fx_comp
+              or params.fx_chorus or params.fx_phaser or params.fx_flanger
               or params.fx_ring or any((params.eq_60, params.eq_170,
                                         params.eq_400, params.eq_1000,
                                         params.eq_3000, params.eq_8000)))
@@ -604,15 +551,21 @@ def apply_audio_fx(pcm: np.ndarray, params: Params,
         frames = _equalizer(frames, params, sr)
     if params.fx_comp > 0:
         frames = _compressor(frames, params)
-    if abs(params.fx_pitch) > 0.01:
-        frames = _pitch_shift(frames, params, row_len)
+    if abs(params.fx_formant) > 0.5:
+        frames = _formant_shift(frames, params, sr, row_len)
     if params.fx_distortion > 0:
         a = params.fx_distortion / 100.0
         drive = 1.0 + a * 9.0
         driven = np.tanh(frames * drive)
         frames = frames * (1.0 - a) + driven * a
+    if params.fx_saturator > 0:
+        frames = _saturator(frames, params)
     if params.fx_chorus > 0:
         frames = _chorus(frames, params, sr)
+    if params.fx_flanger > 0:
+        frames = _flanger(frames, params, sr)
+    if params.fx_phaser > 0:
+        frames = _phaser(frames, params, sr)
     if params.fx_ring > 0:
         frames = _ring_mod(frames, params, sr)
     if params.fx_delay > 0:
@@ -628,7 +581,7 @@ def apply_audio_fx(pcm: np.ndarray, params: Params,
 def _row_frames(layout: str, shape: tuple, params: Params) -> int:
     """Длина строки потока в сэмплах одного канала (или 0, если не знаем).
 
-    Нужна питчу: он пересэмплирует сигнал построчно, и без правильной длины
+    Нужна форманте: она считает спектр построчно, и без правильной длины
     строки эффект развалил бы кадр на горизонтальную гребёнку.
     """
     if layout == "blocks":
@@ -658,12 +611,7 @@ def mp3_roundtrip(pcm: np.ndarray, params: Params, tmpdir: Path,
     data = pcm.copy()
     rng = np.random.default_rng(params.seed + pass_no)
 
-    if (params.fx_distortion or params.fx_delay or params.fx_reverb
-            or params.fx_pitch or params.fx_comp or params.fx_chorus
-            or params.fx_ring or params.eq_60 or params.eq_170
-            or params.eq_400 or params.eq_1000 or params.eq_3000
-            or params.eq_8000):
-        data = apply_audio_fx(data, params, row_frames)
+    data = apply_audio_fx(data, params, row_frames)
 
     if params.noise > 0:
         sigma = params.noise * 256.0
@@ -792,32 +740,6 @@ def run_pipeline(rgb: np.ndarray, params: Params,
 
     out_flat = pcm_to_bytes(pcm, expected, params)
     result = from_stream_bytes(out_flat, params.layout, shape).copy()
-
-    # --- геометрия после кодека
-    if params.shift or params.jitter:
-        result = shift_rows(result, params.shift, params.block, params.jitter,
-                            params.seed)
-    if params.wave_amp:
-        result = wave_shift(result, params.wave_amp, params.wave_freq)
-    if params.scan:
-        result = vertical_scan(result, params.scan, params.scan_block)
-    if params.mosaic:
-        result = mosaic(result, params.mosaic, params.mosaic_shift, params.seed)
-    if params.chroma:
-        result = chroma_split(result, params.chroma)
-    if params.ghost:
-        result = ghost_trail(result, params.ghost, params.ghost_delay)
-
-    # --- цвет после кодека
-    if params.sort_amount:
-        result = pixel_sort(result, params.sort_amount, params.sort_threshold,
-                            params.seed)
-    if params.solarize:
-        result = solarize(result, params.solarize, params.solarize_at)
-    if params.invert:
-        result = invert_mix(result, params.invert)
-    if params.blend < 1.0:
-        result = blend_images(result, original, params.blend)
 
     delta = np.abs(result.astype(np.int16) - original.astype(np.int16))
     stats["mean_delta"] = float(delta.mean())

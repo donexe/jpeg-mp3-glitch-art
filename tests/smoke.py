@@ -82,12 +82,14 @@ def main() -> int:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             src = Params(**{**Params().to_dict(),
-                            **PRESETS["Срыв строк"]}).validated()
+                            **PRESETS["Мрамор"]}).validated()
             path = preset_store.save_preset("Тест", src, directory=tmp)
             listed = preset_store.list_presets(tmp)
             restored = preset_store.load_preset(path)
             assert [n for n, _ in listed] == ["Тест"], listed
-            assert restored.shift == src.shift and restored.layout == src.layout
+            assert (restored.bitrate == src.bitrate
+                    and restored.layout == src.layout
+                    and restored.mode == src.mode)
             # плоский словарь и незнакомые ключи не должны ломать загрузку
             flat = Path(tmp) / "flat.json"
             flat.write_text('{"bitrate": 128, "bogus": 1}', encoding="utf-8")
