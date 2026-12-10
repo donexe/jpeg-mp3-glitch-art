@@ -106,11 +106,13 @@ class Slider(tk.Frame):
 
     def __init__(self, master, label: str, variable: tk.DoubleVar, lo: float,
                  hi: float, step: float, fmt: str = "{:.0f}", hint: str = "",
-                 on_change=None):
+                 on_change=None, on_drag_start=None, on_drag_end=None):
         super().__init__(master, bg=PANEL)
         self._var = variable
         self._lo, self._hi, self._step, self._fmt = lo, hi, step, fmt
         self._on_change = on_change
+        self._on_drag_start = on_drag_start
+        self._on_drag_end = on_drag_end
         self._dragging = False
         self._enabled = True
 
@@ -130,7 +132,6 @@ class Slider(tk.Frame):
         self._canvas.bind("<Button-1>", self._on_press)
         self._canvas.bind("<B1-Motion>", self._on_drag)
         self._canvas.bind("<ButtonRelease-1>", self._on_release)
-        self._canvas.bind("<MouseWheel>", self._on_wheel)
 
         self._hint_label = None
         if hint:
@@ -180,6 +181,8 @@ class Slider(tk.Frame):
 
     def _on_press(self, event) -> None:
         self._dragging = True
+        if self._on_drag_start:
+            self._on_drag_start()
         self._set_from_x(event.x)
 
     def _on_drag(self, event) -> None:
@@ -189,13 +192,10 @@ class Slider(tk.Frame):
     def _on_release(self, event) -> None:
         self._dragging = False
         self._set_from_x(event.x)
+        if self._on_drag_end:
+            self._on_drag_end()
         if self._on_change:
             self._on_change()
-
-    def _on_wheel(self, event) -> None:
-        delta = self._step * (1 if event.delta > 0 else -1)
-        value = max(self._lo, min(self._hi, float(self._var.get()) + delta))
-        self._var.set(value)
 
     def _sync(self) -> None:
         try:
@@ -432,6 +432,7 @@ class App(tk.Tk):
         self._processed: np.ndarray | None = None
         self._compare_on = False
         self._suppress = False
+        self._dragging = False
         self._debounce_id = None
         self._busy = False
         self._chips: dict[str, Chip] = {}
@@ -662,7 +663,9 @@ class App(tk.Tk):
     def _slider(self, parent, label, var, lo, hi, step, fmt="{:.0f}",
                 hint="", key: str = "") -> Slider:
         s = Slider(parent, label, var, lo, hi, step, fmt, hint,
-                   on_change=self._on_param)
+                   on_change=self._on_param,
+                   on_drag_start=self._on_drag_start,
+                   on_drag_end=self._on_drag_end)
         s.pack(fill="x", padx=16, pady=(10, 0))
         if key:
             self._slider_refs[key] = s
@@ -1168,12 +1171,23 @@ class App(tk.Tk):
                 continue
             slider.set_enabled(bool(is_active()))
 
+    def _on_drag_start(self) -> None:
+        """Начали тянуть ползунок: откладываем пересчёт до отпускания."""
+        self._dragging = True
+
+    def _on_drag_end(self) -> None:
+        """Отпустили ползунок: вот теперь можно рендерить превью."""
+        self._dragging = False
+
     def _on_param(self) -> None:
         if self._suppress:
             return
         self._update_dependencies()
         self._clear_chips()
         self._clear_user_chips()
+        # пока тянут ползунок — не рендерим, дождёмся отпускания
+        if self._dragging:
+            return
         self._schedule()
 
     def _on_option(self) -> None:

@@ -8,8 +8,11 @@ from mp3glitch import engine
 
 OUT = Path("docs")
 OUT.mkdir(exist_ok=True)
-src = r"C:\Windows\Web\Wallpaper\ThemeC\img28.jpg"
-rgb = engine.load_image(src, max_side=480)
+# картинка, на которой собираются примеры для README (лежит в корне проекта)
+src = Path("image.jpg")
+if not src.exists():
+    src = r"C:\Windows\Web\Wallpaper\ThemeC\img28.jpg"
+rgb = engine.load_image(str(src), max_side=380)
 
 from PIL import ImageFont
 
@@ -30,7 +33,7 @@ for name, kw in PRESETS.items():
     tiles.append((name, Image.fromarray(out)))
 
 cw, ch = tiles[0][1].size
-cols = 3
+cols = 4
 rows = (len(tiles) + cols - 1) // cols
 pad, label_h = 10, 26
 sheet = Image.new("RGB",
@@ -43,5 +46,5 @@ for i, (name, im) in enumerate(tiles):
     y = pad + (i // cols) * (ch + label_h + pad)
     d.text((x + 2, y + 5), name, fill=(232, 236, 242), font=font)
     sheet.paste(im, (x, y + label_h))
-sheet.save(OUT / "presets.png")
-print("saved", OUT / "presets.png", sheet.size)
+sheet.save(OUT / "presets.jpg", quality=90, subsampling=0, optimize=True)
+print("saved", OUT / "presets.jpg", sheet.size)

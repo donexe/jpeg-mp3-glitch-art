@@ -181,10 +181,6 @@ PRESETS: dict[str, dict] = {
     # --- кодирование в серое: интерлив при низком битрейте режет цвет ---
     "В серое": dict(bitrate=32, sample_rate=44100, channels=1, mode="value",
                     layout="interleaved", jpeg_quality=92, jpeg_subsampling=0),
-    # --- обрезка хвоста потока: декодер теряет синхронизацию ---
-    "Плашки": dict(bitrate=32, sample_rate=44100, channels=1, mode="value",
-                   layout="interleaved", stream_cut=0.15, passes=1,
-                   jpeg_quality=85, jpeg_subsampling=2),
     # --- шум до кодека перераспределяет биты ---
     "Зерно": dict(bitrate=48, sample_rate=22050, channels=1, mode="value",
                   layout="interleaved", noise=6.0, jpeg_quality=86,
@@ -197,11 +193,22 @@ PRESETS: dict[str, dict] = {
     "Разнослой": dict(bitrate=16, sample_rate=44100, layout="planar",
                       mode="value", split_spread=100.0, posterize=4,
                       dither=30.0, jpeg_quality=92, jpeg_subsampling=0),
-    # --- всё сразу ---
-    "Полный треш": dict(bitrate=16, sample_rate=8000, channels=2, mode="raw16",
-                        layout="interleaved", noise=8.0, passes=2,
-                        jpeg_quality=80, jpeg_subsampling=2, jpeg_passes=2,
-                        corrupt=0.4),
+
+    # ============ разрушение потока и цвет ============
+    # --- чёрно-белый глитч: raw16 + шум + два прохода глушат цвет ---
+    "ЧБ Глитч": dict(sample_rate=44100, channels=2, bitrate=32, mode="raw16",
+                     layout="interleaved", noise=8.0, passes=2,
+                     jpeg_quality=80, jpeg_subsampling=2, jpeg_passes=2),
+    # --- битый поток: обрезка и порча байт mp3 ---
+    "Битый поток": dict(sample_rate=22050, channels=1, bitrate=48,
+                        mode="value", layout="interleaved", stream_cut=0.04,
+                        corrupt=0.2, passes=1, jpeg_quality=82,
+                        jpeg_subsampling=2),
+    # --- RGB-глитч: raw16 по каналам с поднятым верхом эквалайзера ---
+    "RGB-Глитч": dict(sample_rate=48000, channels=2, bitrate=32, mode="raw16",
+                      layout="planar", block_side=13.0, gain=0.5,
+                      eq_60=-8.0, eq_170=-4.0, eq_3000=4.0, eq_8000=8.0,
+                      jpeg_quality=92, jpeg_subsampling=0),
 
     # ============ эквалайзер ============
     # --- низ поднят, верх срезан: цвет уплотняется в пятна ---
@@ -251,10 +258,14 @@ PRESETS: dict[str, dict] = {
     "Фейзер": dict(bitrate=96, sample_rate=44100, layout="planar",
                    fx_phaser=85.0, fx_phaser_rate=25.0, jpeg_quality=92,
                    jpeg_subsampling=0),
-    # --- фленжер: короткая плавающая задержка, гребёнка по цвету ---
-    "Гребёнка": dict(bitrate=96, sample_rate=44100, layout="planar",
-                     fx_flanger=85.0, fx_flanger_rate=12.0, jpeg_quality=92,
-                     jpeg_subsampling=0),
+    # --- VHS-Like: компрессор + медленный фейзер + кривой эквалайзер ============
+    # --- плёнка с выцветшим верхом и «плывущим» цветом ---
+    "VHS-Like": dict(sample_rate=22050, channels=1, bitrate=48, noise=6.0,
+                     layout="interleaved", fx_formant=10.0, fx_comp=67.0,
+                     fx_comp_threshold=14.0, fx_phaser=100.0,
+                     fx_phaser_rate=1.0, eq_60=4.0, eq_170=-4.0, eq_400=10.0,
+                     eq_1000=-8.0, eq_3000=6.0, eq_8000=-7.0,
+                     jpeg_quality=86, jpeg_subsampling=2),
 
     # ============ время ============
     # --- эхо: сигнал повторяется со сдвигом, двойные контуры ---
