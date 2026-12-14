@@ -105,7 +105,8 @@ def main() -> int:
         print(f"FAIL раскладки: {type(exc).__name__}: {exc}")
         fails += 1
 
-    # пользовательские пресеты: сохранение/список/загрузка (.json)    try:
+    # пользовательские пресеты: сохранение/список/загрузка (.json)
+    try:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             src = Params(**{**Params().to_dict(),
