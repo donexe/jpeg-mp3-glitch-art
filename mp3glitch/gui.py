@@ -17,8 +17,8 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from . import engine, ffmpeg, presets
-from .params import (LAYOUTS, MODES, PRESETS, SAMPLE_RATES, SUBSAMPLINGS,
-                     Params, nearest_bitrate)
+from .params import (LAYOUTS, MODES, PRESETS, RGB_ROUTE_LABELS, SAMPLE_RATES,
+                     SUBSAMPLINGS, Params, nearest_bitrate)
 
 PREVIEW_SIDE = 900
 DEBOUNCE_MS = 200
@@ -516,6 +516,11 @@ class App(tk.Tk):
         self.v_mode = tk.StringVar(value=MODES[p.mode])
         self.v_layout = tk.StringVar(value=LAYOUTS[p.layout])
         self.v_block_side = tk.DoubleVar(value=p.block_side)
+        self.v_skew = tk.DoubleVar(value=p.skew_step)
+        self.v_layout_alt = tk.StringVar(value=LAYOUTS.get(p.layout_alt, "—"))
+        self.v_route_r = tk.StringVar(value=RGB_ROUTE_LABELS[p.route_r])
+        self.v_route_g = tk.StringVar(value=RGB_ROUTE_LABELS[p.route_g])
+        self.v_route_b = tk.StringVar(value=RGB_ROUTE_LABELS[p.route_b])
         # до кодека
         self.v_posterize = tk.DoubleVar(value=p.posterize)
         self.v_dither = tk.DoubleVar(value=p.dither)
@@ -556,6 +561,24 @@ class App(tk.Tk):
         self.v_fx_delay_fb = tk.DoubleVar(value=p.fx_delay_feedback)
         self.v_fx_reverb = tk.DoubleVar(value=p.fx_reverb)
         self.v_fx_reverb_size = tk.DoubleVar(value=p.fx_reverb_size)
+        # спектр
+        self.v_fx_glass = tk.DoubleVar(value=p.fx_phase_glass)
+        self.v_fx_snapshot = tk.DoubleVar(value=p.fx_snapshot)
+        self.v_fx_binshift = tk.DoubleVar(value=p.fx_bin_shift)
+        # транспорт
+        self.v_fx_grain = tk.DoubleVar(value=p.fx_grain_loop)
+        self.v_fx_grain_size = tk.DoubleVar(value=p.fx_grain_size)
+        self.v_fx_transport = tk.DoubleVar(value=p.fx_transport)
+        # нелинейности
+        self.v_fx_wavefold = tk.DoubleVar(value=p.fx_wavefold)
+        self.v_fx_hysteresis = tk.DoubleVar(value=p.fx_hysteresis)
+        # взаимные
+        self.v_fx_vocoder = tk.DoubleVar(value=p.fx_vocoder)
+        self.v_fx_convolution = tk.DoubleVar(value=p.fx_convolution)
+        self.v_fx_haar = tk.DoubleVar(value=p.fx_haar)
+        self.v_fx_bitfloor = tk.DoubleVar(value=p.fx_bitfloor)
+        self.v_fx_predict = tk.DoubleVar(value=p.fx_predict)
+        self.v_fx_predict_leak = tk.DoubleVar(value=p.fx_predict_leak)
         # jpeg
         self.v_jq = tk.DoubleVar(value=p.jpeg_quality)
         self.v_jpasses = tk.DoubleVar(value=p.jpeg_passes)
@@ -576,13 +599,20 @@ class App(tk.Tk):
             self.v_fx_ring, self.v_fx_ring_freq,
             self.v_fx_delay, self.v_fx_delay_time, self.v_fx_delay_fb,
             self.v_fx_reverb, self.v_fx_reverb_size,
+            self.v_skew,
+            self.v_fx_glass, self.v_fx_snapshot, self.v_fx_binshift,
+            self.v_fx_grain, self.v_fx_grain_size, self.v_fx_transport,
+            self.v_fx_wavefold, self.v_fx_hysteresis,
+            self.v_fx_vocoder, self.v_fx_convolution, self.v_fx_haar,
+            self.v_fx_bitfloor, self.v_fx_predict, self.v_fx_predict_leak,
         )
         for var in self._numeric_vars:
             var.trace_add("write", lambda *_: self._on_param())
         for var in (self.v_vbr, self.v_progressive):
             var.trace_add("write", lambda *_: self._on_toggle())
         for var in (self.v_sr, self.v_channels, self.v_mode, self.v_layout,
-                    self.v_subsample):
+                    self.v_subsample, self.v_layout_alt, self.v_route_r,
+                    self.v_route_g, self.v_route_b):
             var.trace_add("write", lambda *_: self._on_option())
 
     # ------------------------------------------------------------------ ui ---
@@ -744,11 +774,30 @@ class App(tk.Tk):
         b = self._section(parent, "Раскладка пикселей", open=True).body
         self._combo(b, "Режим", self.v_mode, list(MODES.values()))
         self._combo(b, "Порядок", self.v_layout, list(LAYOUTS.values()))
-        self._slider(b, "Сторона плитки, % ширины", self.v_block_side, 1, 30, 1,
-                     hint="Работает при порядке «блоками»: артефакты "
-                          "локализуются в квадратах")
+        self._slider(b, "Сторона плитки / квадранта, % ширины",
+                     self.v_block_side, 1, 30, 1,
+                     hint="Работает при порядке «блоками» и в Morton: "
+                          "артефакты локализуются в квадратах")
+        self._slider(b, "Шаг косого обхода, % ширины", self.v_skew, 0, 40, 1,
+                     hint="Работает при порядке «косой обход»: каждая строка "
+                          "начинается со сдвигом, кадровые границы идут "
+                          "по диагонали", key="skew")
+        self._combo(b, "Второй проход", self.v_layout_alt,
+                    ["—"] + [v for v in LAYOUTS.values()])
+        self._combo(b, "Маршрут R", self.v_route_r,
+                    list(RGB_ROUTE_LABELS.values()))
+        self._combo(b, "Маршрут G", self.v_route_g,
+                    list(RGB_ROUTE_LABELS.values()))
+        self._combo(b, "Маршрут B", self.v_route_b,
+                    list(RGB_ROUTE_LABELS.values()))
         self._note(b, "Порядок обхода решает, выживет ли цвет: «по каналам» "
-                      "его сохраняет, «RGB подряд» уводит в серый.")
+                      "его сохраняет, «RGB подряд» уводит в серый. Змейка, "
+                      "Morton, косой обход и чётности переставляют соседство: "
+                      "кодек начинает видеть вместо строк совсем другие "
+                      "области картинки. Второй проход берёт другую "
+                      "раскладку — перестановки до и после mp3 не "
+                      "коммутируют, и «строки → mp3 → столбцы» даёт не то же "
+                      "самое, что дважды «строки».")
 
         b = self._section(parent, "Подготовка сигнала", open=True).body
         self._slider(b, "Постеризация, уровней", self.v_posterize, 0, 8, 1,
@@ -848,6 +897,72 @@ class App(tk.Tk):
         self._slider(b, "Размер реверба, %", self.v_fx_reverb_size, 0, 100, 1,
                      key="fx_reverb_size")
 
+        b = self._section(parent, "Спектр", open=False).body
+        self._note(b, "Три способа соврать кодеку о содержимом строки. "
+                      "Магнитуды — это «сколько» каждой частоты, фаза — «где» "
+                      "она стоит; mp3 распределяет биты по магнитудам.")
+        self._slider(b, "Фазовое стекло, %", self.v_fx_glass, 0, 100, 1,
+                     hint="Крутится только фаза: магнитуды целы, бюджет "
+                          "кодека тот же, а детали внутри строки съезжают",
+                     key="fx_glass")
+        self._slider(b, "Спектральный слепок, %", self.v_fx_snapshot, 0, 100, 1,
+                     hint="Магнитуды берутся от другого участка потока — "
+                          "внутри объекта появляется чужая фактура",
+                     key="fx_snapshot")
+        self._slider(b, "Сдвиг частот, %", self.v_fx_binshift, 0, 100, 1,
+                     hint="Весь спектр строки переезжает вверх: цветовые "
+                          "биения полосами", key="fx_binshift")
+
+        b = self._section(parent, "Транспорт и гранулы", open=False).body
+        self._note(b, "Как читается сигнал: кусками или с неровной скоростью. "
+                      "Длина потока при этом не меняется.")
+        self._slider(b, "Зерновая петля, %", self.v_fx_grain, 0, 100, 1,
+                     hint="Куски читаются повторно, часть задом наперёд",
+                     key="fx_grain")
+        self._slider(b, "Гранула, сэмплов", self.v_fx_grain_size, 96, 384, 96,
+                     hint="96 / 192 / 384 — чем крупнее, тем грубее срывы",
+                     key="fx_grain_size")
+        self._slider(b, "Неровный транспорт, %", self.v_fx_transport, 0, 100, 1,
+                     hint="Скорость чтения гуляет, период не кратен строке — "
+                          "строки съезжают друг относительно друга",
+                     key="fx_transport")
+
+        b = self._section(parent, "Неравномерность", open=False).body
+        self._note(b, "Кривые, которые не просто обрезают сигнал, а помнят "
+                      "его историю.")
+        self._slider(b, "Складки напряжения, %", self.v_fx_wavefold, 0, 100, 1,
+                     hint="Wavefolding: пересветы складываются внутрь и "
+                          "получают структуру вместо ровной заливки",
+                     key="fx_wavefold")
+        self._slider(b, "Магнитная память, %", self.v_fx_hysteresis, 0, 100, 1,
+                     hint="Разные пороги вверх и вниз — направленные хвосты",
+                     key="fx_hysteresis")
+
+        b = self._section(parent, "Взаимные", open=False).body
+        self._note(b, "Эффекты, которым нужен не один сигнал, а несколько: "
+                      "каналы друг друга, кусок кадра как ядро, разряды "
+                      "по отдельности.")
+        self._slider(b, "Межполосный паразит, %", self.v_fx_vocoder, 0, 100, 1,
+                     hint="Огибающая R управляет G, G — B, B — R: цвета "
+                          "протекают друг в друга",
+                     key="fx_vocoder")
+        self._slider(b, "Чужая свёртка, %", self.v_fx_convolution, 0, 100, 1,
+                     hint="Ядро фильтра — кусок этого же кадра",
+                     key="fx_convolution")
+        self._slider(b, "Лестница масштабов, %", self.v_fx_haar, 0, 100, 1,
+                     hint="Haar: крупное и мелкое обмениваются деталями",
+                     key="fx_haar")
+        self._slider(b, "Битовые этажи, %", self.v_fx_bitfloor, 0, 100, 1,
+                     hint="Младшие разряды уезжают по потоку отдельно от "
+                          "старших", key="fx_bitfloor")
+        self._slider(b, "Предсказатель, %", self.v_fx_predict, 0, 100, 1,
+                     hint="В mp3 уходит ошибка предсказания, после декода "
+                          "разворачивается обратно", key="fx_predict")
+        self._slider(b, "Утечка предсказателя, %", self.v_fx_predict_leak,
+                     90, 99, 1,
+                     hint="a: ближе к 99 — предсказание точнее, плавные "
+                          "участки почти бесплатны", key="fx_predict_leak")
+
         # ---------- подпись: всё дальше — до кодека ----------
 
         b = self._section(parent, "Кодек", open=True).body
@@ -920,6 +1035,9 @@ class App(tk.Tk):
         layout = next(k for k, v in LAYOUTS.items() if v == self.v_layout.get())
         sub = next(k for k, v in SUBSAMPLINGS.items()
                    if v == self.v_subsample.get())
+        alt = next((k for k, v in LAYOUTS.items()
+                    if v == self.v_layout_alt.get()), "")
+        route = {label: key for key, label in RGB_ROUTE_LABELS.items()}
         return Params(
             sample_rate=int(self.v_sr.get()),
             channels=1 if self.v_channels.get() == "моно" else 2,
@@ -929,6 +1047,11 @@ class App(tk.Tk):
             mode=mode,
             layout=layout,
             block_side=float(self.v_block_side.get()),
+            skew_step=float(self.v_skew.get()),
+            layout_alt=alt,
+            route_r=route.get(self.v_route_r.get(), "planar"),
+            route_g=route.get(self.v_route_g.get(), "snake"),
+            route_b=route.get(self.v_route_b.get(), "skew"),
             posterize=int(self.v_posterize.get()),
             dither=float(self.v_dither.get()),
             noise=float(self.v_noise.get()),
@@ -961,6 +1084,20 @@ class App(tk.Tk):
             fx_delay_feedback=float(self.v_fx_delay_fb.get()),
             fx_reverb=float(self.v_fx_reverb.get()),
             fx_reverb_size=float(self.v_fx_reverb_size.get()),
+            fx_phase_glass=float(self.v_fx_glass.get()),
+            fx_snapshot=float(self.v_fx_snapshot.get()),
+            fx_bin_shift=float(self.v_fx_binshift.get()),
+            fx_grain_loop=float(self.v_fx_grain.get()),
+            fx_grain_size=float(self.v_fx_grain_size.get()),
+            fx_transport=float(self.v_fx_transport.get()),
+            fx_wavefold=float(self.v_fx_wavefold.get()),
+            fx_hysteresis=float(self.v_fx_hysteresis.get()),
+            fx_vocoder=float(self.v_fx_vocoder.get()),
+            fx_convolution=float(self.v_fx_convolution.get()),
+            fx_haar=float(self.v_fx_haar.get()),
+            fx_bitfloor=float(self.v_fx_bitfloor.get()),
+            fx_predict=float(self.v_fx_predict.get()),
+            fx_predict_leak=float(self.v_fx_predict_leak.get()),
             crush_bits=int(self.v_crush.get()),
             seed=int(self.v_seed.get()),
             jpeg_quality=int(self.v_jq.get()),
@@ -981,6 +1118,11 @@ class App(tk.Tk):
             self.v_mode.set(MODES[p.mode])
             self.v_layout.set(LAYOUTS[p.layout])
             self.v_block_side.set(p.block_side)
+            self.v_skew.set(p.skew_step)
+            self.v_layout_alt.set(LAYOUTS.get(p.layout_alt, "—"))
+            self.v_route_r.set(RGB_ROUTE_LABELS[p.route_r])
+            self.v_route_g.set(RGB_ROUTE_LABELS[p.route_g])
+            self.v_route_b.set(RGB_ROUTE_LABELS[p.route_b])
             self.v_posterize.set(p.posterize)
             self.v_dither.set(p.dither)
             self.v_noise.set(p.noise)
@@ -1013,6 +1155,20 @@ class App(tk.Tk):
             self.v_fx_delay_fb.set(p.fx_delay_feedback)
             self.v_fx_reverb.set(p.fx_reverb)
             self.v_fx_reverb_size.set(p.fx_reverb_size)
+            self.v_fx_glass.set(p.fx_phase_glass)
+            self.v_fx_snapshot.set(p.fx_snapshot)
+            self.v_fx_binshift.set(p.fx_bin_shift)
+            self.v_fx_grain.set(p.fx_grain_loop)
+            self.v_fx_grain_size.set(p.fx_grain_size)
+            self.v_fx_transport.set(p.fx_transport)
+            self.v_fx_wavefold.set(p.fx_wavefold)
+            self.v_fx_hysteresis.set(p.fx_hysteresis)
+            self.v_fx_vocoder.set(p.fx_vocoder)
+            self.v_fx_convolution.set(p.fx_convolution)
+            self.v_fx_haar.set(p.fx_haar)
+            self.v_fx_bitfloor.set(p.fx_bitfloor)
+            self.v_fx_predict.set(p.fx_predict)
+            self.v_fx_predict_leak.set(p.fx_predict_leak)
             self.v_seed.set(p.seed)
             self.v_jq.set(p.jpeg_quality)
             self.v_jpasses.set(p.jpeg_passes)
@@ -1164,6 +1320,9 @@ class App(tk.Tk):
             ("fx_delay_time", lambda: self.v_fx_delay.get() > 0.001),
             ("fx_delay_fb", lambda: self.v_fx_delay.get() > 0.001),
             ("fx_reverb_size", lambda: self.v_fx_reverb.get() > 0.001),
+            ("skew", lambda: self.v_layout.get() == LAYOUTS["skew"]),
+            ("fx_grain_size", lambda: self.v_fx_grain.get() > 0.001),
+            ("fx_predict_leak", lambda: self.v_fx_predict.get() > 0.001),
         )
         for key, is_active in pairs:
             slider = refs.get(key)

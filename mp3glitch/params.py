@@ -21,7 +21,30 @@ LAYOUTS = {
     "planar": "по каналам",
     "columns": "по столбцам",
     "blocks": "блоками",
+    "snake": "змейкой",
+    "morton": "Morton / Z-порядок",
+    "skew": "косой обход",
+    "parity": "по чётности (шахматы)",
+    "rgb_routes": "R/G/B разными маршрутами",
 }
+# Маршруты-«слои» для раскладки rgb_routes: у каждого канала свой порядок обхода.
+RGB_ROUTE_CHOICES = ("interleaved", "planar", "snake", "morton", "skew",
+                     "parity", "columns")
+RGB_ROUTE_LABELS = {
+    "interleaved": "построчно",
+    "planar": "построчно (слой)",
+    "snake": "змейкой",
+    "morton": "Morton",
+    "skew": "косой",
+    "parity": "чётности",
+    "columns": "по столбцам",
+}
+# Раскладки, которые не меняют длину потока, — только их можно чередовать
+# между проходами (блоки дополняют кадр и сбили бы длину PCM).
+SWAP_LAYOUTS = ("", "interleaved", "planar", "columns", "snake", "morton",
+                "skew", "parity", "rgb_routes")
+# Размеры гранулы для зерновой петли: 96, 192, 384 сэмпла.
+GRAIN_SIZES = (96, 192, 384)
 SUBSAMPLINGS = {0: "4:4:4 (без потерь цвета)", 2: "4:2:0 (как обычный JPEG)"}
 
 
@@ -52,6 +75,11 @@ class Params:
     mode: str = "value"
     layout: str = "interleaved"
     block_side: float = 6.0   # размер плитки для layout="blocks", % ширины
+    skew_step: float = 4.0    # шаг косого обхода, % ширины на строку
+    layout_alt: str = ""      # раскладка для второго прохода ("" — не менять)
+    route_r: str = "interleaved"   # маршруты каналов для layout="rgb_routes"
+    route_g: str = "snake"
+    route_b: str = "skew"
     # --- до кодека
     posterize: int = 0        # уровней на канал (0 = выкл, 2-8)
     dither: float = 0.0       # дизеринг при постеризации, 0-100 %
@@ -82,6 +110,24 @@ class Params:
     fx_flanger_rate: float = 20.0  # скорость LFO фленжера, 0-100 %
     fx_ring: float = 0.0           # глубина ринг-модуляции, 0-100 %
     fx_ring_freq: float = 55.0     # частота несущей, Гц
+    # --- спектральные эффекты (фаза и магнитуды считаются построчно)
+    fx_phase_glass: float = 0.0    # фазовое стекло: глубина 0-100 % (до 3 рад)
+    fx_snapshot: float = 0.0       # спектральный слепок: чужая фактура, 0-100 %
+    fx_bin_shift: float = 0.0      # сдвиг спектра по частоте, 0-100 %
+    # --- транспорт и гранулы
+    fx_grain_loop: float = 0.0     # зерновая петля: доля гранул, 0-100 %
+    fx_grain_size: float = 192.0   # гранула в сэмплах: 96/192/384
+    fx_transport: float = 0.0      # неровный транспорт: глубина 0-100 %
+    # --- нелинейности
+    fx_wavefold: float = 0.0       # складки напряжения, 0-100 %
+    fx_hysteresis: float = 0.0     # магнитная память: направленные хвосты
+    # --- взаимные эффекты между каналами и уровнями
+    fx_vocoder: float = 0.0        # межполосный паразит: R→G→B→R
+    fx_convolution: float = 0.0    # чужая свёртка: кусок кадра как ядро
+    fx_haar: float = 0.0           # лестница масштабов (Haar), 0-100 %
+    fx_bitfloor: float = 0.0       # микшер битовых этажей, 0-100 %
+    fx_predict: float = 0.0        # предсказатель с утечкой: 0-100 %
+    fx_predict_leak: float = 94.0  # коэффициент утечки a, 90-99 %
     # --- эквалайзер (6 полос, усиление в дБ, -18..18)
     eq_60: float = 0.0
     eq_170: float = 0.0
@@ -107,6 +153,15 @@ class Params:
             mode=self.mode if self.mode in MODES else "value",
             layout=self.layout if self.layout in LAYOUTS else "interleaved",
             block_side=_clamp(self.block_side, 0.5, 50.0),
+            skew_step=_clamp(self.skew_step, 0.0, 40.0),
+            layout_alt=(self.layout_alt if self.layout_alt in SWAP_LAYOUTS
+                        else ""),
+            route_r=self.route_r if self.route_r in RGB_ROUTE_CHOICES
+            else "planar",
+            route_g=self.route_g if self.route_g in RGB_ROUTE_CHOICES
+            else "snake",
+            route_b=self.route_b if self.route_b in RGB_ROUTE_CHOICES
+            else "skew",
             posterize=0 if int(self.posterize) < 2 else min(8, int(self.posterize)),
             dither=_clamp(self.dither, 0.0, 100.0),
             noise=_clamp(self.noise, 0.0, 100.0),
@@ -134,6 +189,21 @@ class Params:
             fx_flanger_rate=_clamp(self.fx_flanger_rate, 0.0, 100.0),
             fx_ring=_clamp(self.fx_ring, 0.0, 100.0),
             fx_ring_freq=_clamp(self.fx_ring_freq, 1.0, 2000.0),
+            fx_phase_glass=_clamp(self.fx_phase_glass, 0.0, 100.0),
+            fx_snapshot=_clamp(self.fx_snapshot, 0.0, 100.0),
+            fx_bin_shift=_clamp(self.fx_bin_shift, 0.0, 100.0),
+            fx_grain_loop=_clamp(self.fx_grain_loop, 0.0, 100.0),
+            fx_grain_size=float(min(GRAIN_SIZES,
+                                    key=lambda g: abs(g - self.fx_grain_size))),
+            fx_transport=_clamp(self.fx_transport, 0.0, 100.0),
+            fx_wavefold=_clamp(self.fx_wavefold, 0.0, 100.0),
+            fx_hysteresis=_clamp(self.fx_hysteresis, 0.0, 100.0),
+            fx_vocoder=_clamp(self.fx_vocoder, 0.0, 100.0),
+            fx_convolution=_clamp(self.fx_convolution, 0.0, 100.0),
+            fx_haar=_clamp(self.fx_haar, 0.0, 100.0),
+            fx_bitfloor=_clamp(self.fx_bitfloor, 0.0, 100.0),
+            fx_predict=_clamp(self.fx_predict, 0.0, 100.0),
+            fx_predict_leak=_clamp(self.fx_predict_leak, 90.0, 99.0),
             eq_60=_clamp(self.eq_60, -18.0, 18.0),
             eq_170=_clamp(self.eq_170, -18.0, 18.0),
             eq_400=_clamp(self.eq_400, -18.0, 18.0),
@@ -287,4 +357,79 @@ PRESETS: dict[str, dict] = {
                     fx_saturator=50.0, fx_phaser=60.0, fx_phaser_rate=10.0,
                     eq_3000=8.0, eq_8000=10.0, jpeg_quality=92,
                     jpeg_subsampling=0),
+
+    # ==================== раскладки: как читается кадр ====================
+    # --- змейка: кадровые границы mp3 режут строки с разных сторон ---
+    # Битрейт низкий специально: на 64 кбит/с кодек переживает перестановку
+    # почти без потерь и разница не видна, а на 24 кбит/с у него нет выбора.
+    "Змейка": dict(bitrate=24, sample_rate=44100, layout="snake",
+                   jpeg_quality=92, jpeg_subsampling=0),
+    # --- Morton: кодек тратит биты на квадратики, а не на строки ---
+    "Мортон": dict(bitrate=16, sample_rate=44100, layout="morton",
+                   block_side=20.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- косой обход: вертикали перестают быть вертикалями в потоке ---
+    "Косой": dict(bitrate=24, sample_rate=44100, layout="skew",
+                  skew_step=12.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- чётности: горизонтальная частота удваивается, шахматная сетка ---
+    "Шахматы": dict(bitrate=24, sample_rate=44100, layout="parity",
+                    jpeg_quality=92, jpeg_subsampling=0),
+    # --- разные маршруты R/G/B: каналы читаются несогласованно ---
+    "Три маршрута": dict(bitrate=16, sample_rate=44100, layout="rgb_routes",
+                         route_r="morton", route_g="snake", route_b="skew",
+                         skew_step=14.0, block_side=18.0, jpeg_quality=92,
+                         jpeg_subsampling=0),
+    # --- смена раскладки между проходами: некоммутирующая пара ---
+    "Двойной обход": dict(bitrate=24, sample_rate=44100, layout="snake",
+                          layout_alt="columns", passes=2, jpeg_quality=90,
+                          jpeg_subsampling=0),
+
+    # ==================== спектр ====================
+    # --- фазовое стекло: фаза крутится, магнитуды и бюджет целы ---
+    "Стеклянная фаза": dict(bitrate=80, sample_rate=44100, layout="planar",
+                            fx_phase_glass=100.0, jpeg_quality=92,
+                            jpeg_subsampling=0),
+    # --- слепок: чужая фактура внутри объекта ---
+    "Слепок": dict(bitrate=64, sample_rate=44100, layout="planar",
+                   fx_snapshot=100.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- биения: цветовые полосы от сложения спектра с его сдвигом ---
+    "Биения": dict(bitrate=80, sample_rate=44100, layout="planar",
+                   fx_bin_shift=100.0, jpeg_quality=92, jpeg_subsampling=0),
+
+    # ==================== транспорт ====================
+    # --- зерновая петля: пересыпанная фактура, ровные ряды срывов ---
+    "Гранулы": dict(bitrate=64, sample_rate=44100, layout="planar",
+                    fx_grain_loop=55.0, fx_grain_size=192.0, jpeg_quality=92,
+                    jpeg_subsampling=0),
+    # --- неровный транспорт: строки «дышат», вертикали гуляют ---
+    "Неровный ход": dict(bitrate=80, sample_rate=44100, layout="planar",
+                         fx_transport=100.0, jpeg_quality=92,
+                         jpeg_subsampling=0),
+
+    # ==================== нелинейности ====================
+    # --- складки: пересветы получают структуру вместо заливки ---
+    "Складки": dict(bitrate=80, sample_rate=44100, layout="planar",
+                    fx_wavefold=40.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- магнитная память: направленные хвосты по яркости ---
+    "Магнит": dict(bitrate=80, sample_rate=44100, layout="planar",
+                   fx_hysteresis=100.0, jpeg_quality=92, jpeg_subsampling=0),
+
+    # ==================== взаимные ====================
+    # --- вокодер: цвета протекают друг в друга по кругу ---
+    "Протечка": dict(bitrate=64, sample_rate=44100, channels=2,
+                     layout="planar", fx_vocoder=100.0, jpeg_quality=92,
+                     jpeg_subsampling=0),
+    # --- своя свёртка: ядро — кусок этого же кадра, второй контур ---
+    "Отражение": dict(bitrate=80, sample_rate=44100, layout="planar",
+                      fx_convolution=100.0, jpeg_quality=92,
+                      jpeg_subsampling=0),
+    # --- лестница масштабов: крупное и мелкое меняются деталями ---
+    "Лестница": dict(bitrate=80, sample_rate=44100, layout="planar",
+                     fx_haar=85.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- битовые этажи: младшие разряды уезжают отдельно ---
+    "Этажи": dict(bitrate=80, sample_rate=44100, layout="planar",
+                  fx_bitfloor=100.0, jpeg_quality=92, jpeg_subsampling=0),
+    # --- предсказатель: ошибка предсказания уходит в mp3 ---
+    "Предсказатель": dict(bitrate=48, sample_rate=44100, layout="planar",
+                          fx_predict=100.0, fx_predict_leak=96.0,
+                          jpeg_quality=92, jpeg_subsampling=0),
 }

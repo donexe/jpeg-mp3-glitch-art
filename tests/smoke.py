@@ -21,7 +21,7 @@ for stream in (sys.stdout, sys.stderr):
         pass
 
 from mp3glitch import engine, ffmpeg, presets as preset_store  # noqa: E402
-from mp3glitch.params import PRESETS, Params  # noqa: E402
+from mp3glitch.params import LAYOUTS, PRESETS, Params  # noqa: E402
 
 
 def test_image() -> np.ndarray:
@@ -77,8 +77,35 @@ def main() -> int:
         print(f"FAIL jpeg: {type(exc).__name__}: {exc}")
         fails += 1
 
-    # пользовательские пресеты: сохранение/список/загрузка (.json)
+    # раскладки: каждая перестановка обязана быть обратимой байт в байт,
+    # иначе кадр «вернётся» не туда, и это будет тихая порча, а не эффект
     try:
+        rng = np.random.default_rng(3)
+        bad = []
+        for layout in LAYOUTS:
+            for (h, w) in ((7, 11), (16, 9)):
+                src = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+                p = Params(layout=layout, block_side=30.0,
+                           skew_step=12.0).validated()
+                routes = (p.route_r, p.route_g, p.route_b)
+                flat, shape = engine.to_stream_bytes(src, layout,
+                                                     p.block_side,
+                                                     p.skew_step, routes)
+                back = engine.from_stream_bytes(flat, layout, shape,
+                                                p.block_side, p.skew_step,
+                                                routes)
+                if back.shape != src.shape or not np.array_equal(back, src):
+                    bad.append(f"{layout} {h}x{w}")
+        if bad:
+            print(f"FAIL раскладки необратимы: {', '.join(bad)}")
+            fails += 1
+        else:
+            print(f"ok   раскладки: все {len(LAYOUTS)} обратимы")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL раскладки: {type(exc).__name__}: {exc}")
+        fails += 1
+
+    # пользовательские пресеты: сохранение/список/загрузка (.json)    try:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             src = Params(**{**Params().to_dict(),
