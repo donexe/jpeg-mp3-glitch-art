@@ -32,7 +32,7 @@ let coreDead = false;
 let queue = Promise.resolve();
 
 const post = (msg, transfer) => self.postMessage(msg, transfer || []);
-const log = (text) => post({ type: 'log', text });
+const log = (text) => { post({ type: 'log', text }); };
 const textOf = (e) => String((e && e.message) || e);
 
 function b64ToU8(s) {
@@ -40,15 +40,6 @@ function b64ToU8(s) {
   const u8 = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   return u8;
-}
-
-function u8ToB64(u8) {
-  let s = '';
-  const CH = 0x8000;
-  for (let i = 0; i < u8.length; i += CH) {
-    s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
-  }
-  return btoa(s);
 }
 
 /* ------------------------------------------------------------- ffmpeg.wasm */
@@ -91,38 +82,108 @@ function mkdirp(dir) {
   }
 }
 
-/* Мост для ffmpeg.py (Python): синхронные вызовы в MEMFS ядра. */
+/* Мост для ffmpeg.py (Python): синхронные вызовы в MEMFS ядра.
+   Большие потоки (PCM полного кадра — сотни мегабайт) идут частями:
+   одну гигантскую base64-строку Pyodide сконвертировать не может
+   (JS RangeError: Invalid array length при ~100+ млн символов). */
+let writeBuf = null;
+const writtenHash = new Map();
+
+function resolvePath(path) {
+  return path.startsWith('/') ? path : coreDir + path;
+}
+
+function fileSize(path) {
+  if (!ff.FS.analyzePath(path).exists) return -1;
+  return ff.FS.stat(path).size;
+}
+
+function fnv1a(u8) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < u8.length; i++) {
+    h ^= u8[i];
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+function putWhole(path, u8) {
+  try { ff.FS.unlink(path); } catch (e) { /* не было */ }
+  ff.FS.writeFile(path, u8);
+  writtenHash.set(path, fnv1a(u8));
+}
+
 const ffBridge = {
-  setInput(b64) { ff.FS.writeFile('/in.bin', b64ToU8(b64)); },
   mkdirs(path) { mkdirp(path); return ''; },
-  fileExists(path) { return ff.FS.analyzePath(path).exists ? '1' : '0'; },
-  writeFile(path, b64) {
-    if (!path.startsWith('/')) path = coreDir + path;
-    const i = path.lastIndexOf('/');
-    mkdirp(i > 0 ? path.slice(0, i) : '/');
-    try { ff.FS.unlink(path); } catch (e) { /* не было */ }
-    ff.FS.writeFile(path, b64ToU8(b64));
+  fileExists(path) { return ff.FS.analyzePath(resolvePath(path)).exists ? '1' : '0'; },
+  statSize(path) { return fileSize(resolvePath(path)); },
+  /* Запись файла из Python частями (beginWrite → writePart* → endWrite).
+     Копим куски в JS-памяти и отдаём в MEMFS одним Uint8Array. */
+  beginWrite(path) {
+    const p = resolvePath(path);
+    const i = p.lastIndexOf('/');
+    mkdirp(i > 0 ? p.slice(0, i) : '/');
+    writeBuf = { path: p, parts: [], size: 0 };
     return '';
   },
-  readFile(path) {
-    if (!path.startsWith('/')) path = coreDir + path;
-    if (!ff.FS.analyzePath(path).exists) return '';
-    return u8ToB64(ff.FS.readFile(path));
+  writePart(b64) {
+    const u8 = b64ToU8(b64);
+    writeBuf.parts.push(u8);
+    writeBuf.size += u8.length;
+    return '';
+  },
+  endWrite() {
+    const all = new Uint8Array(writeBuf.size);
+    let off = 0;
+    for (const p of writeBuf.parts) { all.set(p, off); off += p.length; }
+    const path = writeBuf.path;
+    writeBuf = null;
+    putWhole(path, all);
+    return '';
+  },
+  /* Кусок файла MEMFS как Uint8Array — Python забирает его через bytes(). */
+  readChunk(path, offset, size) {
+    const p = resolvePath(path);
+    const total = fileSize(p);
+    if (total < 0) return new Uint8Array(0);
+    const len = Math.max(0, Math.min(size, total - offset));
+    if (!len) return new Uint8Array(0);
+    const buf = new Uint8Array(len);
+    const stream = ff.FS.open(p, 0);
+    try { ff.FS.read(stream, buf, 0, len, offset); } finally { ff.FS.close(stream); }
+    return buf;
+  },
+  /* Изменился ли файл с момента записи из Python (ядро его переписало или
+     создало с нуля). Сравниваем содержимое, а не размер. */
+  changed(path) {
+    const p = resolvePath(path);
+    const total = fileSize(p);
+    if (total < 0) return '0';
+    const before = writtenHash.get(p);
+    if (before === undefined) return '1';
+    const stream = ff.FS.open(p, 0);
+    const buf = new Uint8Array(total);
+    try { ff.FS.read(stream, buf, 0, total, 0); } finally { ff.FS.close(stream); }
+    return fnv1a(buf) === before ? '0' : '1';
   },
   /* Убирает файл (и опустевшую папку) из MEMFS: иначе временные mp3 копятся
      в wasm-памяти ядра от запуска к запуску. */
   remove(path) {
-    if (!path.startsWith('/')) path = coreDir + path;
-    try { ff.FS.unlink(path); } catch (e) { /* не было */ }
-    const i = path.lastIndexOf('/');
-    if (i > 0) { try { ff.FS.rmdir(path.slice(0, i)); } catch (e) { /* не пусто */ } }
+    const p = resolvePath(path);
+    try { ff.FS.unlink(p); } catch (e) { /* не было */ }
+    writtenHash.delete(p);
+    const i = p.lastIndexOf('/');
+    if (i > 0) { try { ff.FS.rmdir(p.slice(0, i)); } catch (e) { /* не пусто */ } }
     return '';
   },
+  /* Запуск ядра. Возвращает [код возврата, размер /out.bin или -1, stderr].
+     Сам /out.bin остаётся в MEMFS — Python забирает его через readChunk. */
   exec(argsJson, hasInput) {
     const args = JSON.parse(argsJson);
     const mapped = args.map((a) => (a === 'pipe:0' ? '/in.bin' : a === 'pipe:1' ? '/out.bin' : a));
     logBuf = [];
     try { ff.FS.unlink('/out.bin'); } catch (e) { /* не было */ }
+    writtenHash.delete('/out.bin');
     coreExecs++;
     try {
       ff.exec(...mapped);
@@ -133,13 +194,9 @@ const ffBridge = {
     }
     const code = ff.ret;
     ff.reset();
-    let out = '';
-    if (code === 0 && ff.FS.analyzePath('/out.bin').exists) {
-      out = u8ToB64(ff.FS.readFile('/out.bin'));
-    }
     if (hasInput) { try { ff.FS.unlink('/in.bin'); } catch (e) { /* не было */ } }
-    try { ff.FS.unlink('/out.bin'); } catch (e) { /* не было */ }
-    return JSON.stringify([code, out, logBuf.join('\n')]);
+    writtenHash.delete('/in.bin');
+    return JSON.stringify([code, fileSize('/out.bin'), logBuf.join('\n')]);
   },
 };
 
