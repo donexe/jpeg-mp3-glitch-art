@@ -110,7 +110,7 @@ def main() -> int:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             src = Params(**{**Params().to_dict(),
-                            **PRESETS["Мрамор"]}).validated()
+                            **PRESETS["Битый поток"]}).validated()
             path = preset_store.save_preset("Тест", src, directory=tmp)
             listed = preset_store.list_presets(tmp)
             restored = preset_store.load_preset(path)
@@ -133,14 +133,14 @@ def main() -> int:
         def _preset(name: str) -> Params:
             return Params(**{**Params().to_dict(), **PRESETS[name]}).validated()
 
-        dense = _preset("Плотный тон")
+        dense = _preset("VHS-Like")
         leak = _preset("Потёк")
-        assert dense.fx_comp == 90.0 and dense.fx_distortion == 45.0
-        assert leak.fx_comp == 0.0 and leak.fx_distortion == 0.0, leak
+        assert dense.fx_comp == 67.0 and dense.fx_phaser == 100.0
+        assert leak.fx_comp == 0.0 and leak.fx_phaser == 0.0, leak
         # движок без состояния: тот же пресет после другого даёт тот же кадр
         first, _, _ = engine.run_pipeline(rgb, dense)
         engine.run_pipeline(rgb, leak)
-        second, _, _ = engine.run_pipeline(rgb, _preset("Плотный тон"))
+        second, _, _ = engine.run_pipeline(rgb, _preset("VHS-Like"))
         assert np.array_equal(first, second), "кадр зависит от прошлого пресета"
         print("ok   пресеты: применяются от умолчаний, движок без состояния")
     except Exception as exc:  # noqa: BLE001

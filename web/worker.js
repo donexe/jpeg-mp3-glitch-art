@@ -16,14 +16,24 @@ const CFG = {
   ...cfg.default,
 };
 
+/* ffmpeg.wasm 0.12.10 копит память в wasm-куче и через десятки запусков
+   падает с «memory access out of bounds». Поэтому ядро пересоздаётся:
+   планово, не дожидаясь падения, и аварийно — с автоповтором вызова. */
+const MAX_CORE_EXECS = 16;
+const MAX_RETRIES = 2;
+
 let py = null;
 let core = null;
 let coreDir = '';
 let logBuf = [];
 let ready = false;
+let coreExecs = 0;
+let coreDead = false;
+let queue = Promise.resolve();
 
 const post = (msg, transfer) => self.postMessage(msg, transfer || []);
 const log = (text) => post({ type: 'log', text });
+const textOf = (e) => String((e && e.message) || e);
 
 function b64ToU8(s) {
   const bin = atob(s);
@@ -61,6 +71,16 @@ async function bootFFmpeg() {
     if (d.type === 'stderr') logBuf.push(d.message);
   });
   coreDir = '/';
+  coreExecs = 0;
+  coreDead = false;
+}
+
+async function reloadCore(reason) {
+  log('ffmpeg.wasm: ' + reason + ' — перезапускаю ядро');
+  ff = null;
+  coreDead = false;
+  coreExecs = 0;
+  await bootFFmpeg();
 }
 
 function mkdirp(dir) {
@@ -89,12 +109,28 @@ const ffBridge = {
     if (!ff.FS.analyzePath(path).exists) return '';
     return u8ToB64(ff.FS.readFile(path));
   },
+  /* Убирает файл (и опустевшую папку) из MEMFS: иначе временные mp3 копятся
+     в wasm-памяти ядра от запуска к запуску. */
+  remove(path) {
+    if (!path.startsWith('/')) path = coreDir + path;
+    try { ff.FS.unlink(path); } catch (e) { /* не было */ }
+    const i = path.lastIndexOf('/');
+    if (i > 0) { try { ff.FS.rmdir(path.slice(0, i)); } catch (e) { /* не пусто */ } }
+    return '';
+  },
   exec(argsJson, hasInput) {
     const args = JSON.parse(argsJson);
     const mapped = args.map((a) => (a === 'pipe:0' ? '/in.bin' : a === 'pipe:1' ? '/out.bin' : a));
     logBuf = [];
     try { ff.FS.unlink('/out.bin'); } catch (e) { /* не было */ }
-    ff.exec(...mapped);
+    coreExecs++;
+    try {
+      ff.exec(...mapped);
+    } catch (e) {
+      // ядро после трапа непригодно: следующий вызов его пересоздаст
+      coreDead = true;
+      throw e;
+    }
     const code = ff.ret;
     ff.reset();
     let out = '';
@@ -102,6 +138,7 @@ const ffBridge = {
       out = u8ToB64(ff.FS.readFile('/out.bin'));
     }
     if (hasInput) { try { ff.FS.unlink('/in.bin'); } catch (e) { /* не было */ } }
+    try { ff.FS.unlink('/out.bin'); } catch (e) { /* не было */ }
     return JSON.stringify([code, out, logBuf.join('\n')]);
   },
 };
@@ -149,15 +186,42 @@ async function init() {
   post({ type: 'ready', info });
 }
 
+/* --------------------------------------------------- вызовы Python с retry */
+
+async function runCall(fn, arg) {
+  for (let attempt = 0; ; attempt++) {
+    if (!ff || coreDead || coreExecs >= MAX_CORE_EXECS) {
+      await reloadCore(coreDead ? 'сбой ядра' : 'плановая перезагрузка');
+    }
+    try {
+      // аргумент кладём в глобус Python: Pyodide сам приведёт JS-строку
+      // или число к Python-типу, без ручной сборки литерала
+      py.globals.set('_glitch_arg', arg === undefined ? null : arg);
+      const code = arg === undefined
+        ? `_app.${fn}()`
+        : `_app.${fn}(_glitch_arg)`;
+      return await py.runPythonAsync(code);
+    } catch (e) {
+      // падение ffmpeg.wasm не ломает ни Pyodide, ни состояние движка
+      // (он без состояния) — пересоздаём ядро и повторяем вызов
+      if (coreDead && attempt < MAX_RETRIES) continue;
+      if (coreDead) {
+        throw new Error('ядро ffmpeg.wasm упало (memory access out of bounds) '
+          + 'даже после перезапуска — попробуйте ещё раз или обновите страницу');
+      }
+      throw e;
+    }
+  }
+}
+
 /* ------------------------------------------------------------- сообщения */
 
-self.onmessage = async (ev) => {
-  const msg = ev.data;
+async function handleMessage(msg) {
   if (msg.type === 'init') {
     try {
       await init();
     } catch (e) {
-      post({ type: 'error', message: String((e && e.message) || e) });
+      post({ type: 'error', message: textOf(e) });
     }
     return;
   }
@@ -175,20 +239,21 @@ self.onmessage = async (ev) => {
       py.FS.writeFile('/work/' + msg.name, msg.bytes);
       post({ type: 'result', id: msg.id, value: msg.bytes.length });
     } else if (msg.type === 'call') {
-      // аргумент кладём в глобус Python: Pyodide сам приведёт JS-строку
-      // или число к Python-типу, без ручной сборки литерала
-      py.globals.set('_glitch_arg', msg.arg === undefined ? null : msg.arg);
-      const code = msg.arg === undefined
-        ? `_app.${msg.fn}()`
-        : `_app.${msg.fn}(_glitch_arg)`;
-      const value = await py.runPythonAsync(code);
+      const value = await runCall(msg.fn, msg.arg);
       post({ type: 'result', id: msg.id, value });
     } else if (msg.type === 'read') {
       const data = py.FS.readFile('/work/' + msg.name);
       const copy = new Uint8Array(data);        // копия: буфер уедет в окно
       post({ type: 'result', id: msg.id, value: copy }, [copy.buffer]);
-    }  } catch (e) {
-    const text = String((e && e.message) || e);
-    post({ type: 'error', id: msg.id, message: text });
+    }
+  } catch (e) {
+    post({ type: 'error', id: msg.id, message: textOf(e) });
   }
+}
+
+/* Сообщения выполняем строго по очереди: перезапуск ядра — асинхронный,
+   и без очереди следующий вызов мог бы влезть в середину. */
+self.onmessage = (ev) => {
+  const msg = ev.data;
+  queue = queue.then(() => handleMessage(msg));
 };

@@ -239,32 +239,17 @@ def _clamp_int(value, lo, hi):
 
 
 # ------------------------------------------------------------------ пресеты ---
+# 17 отобранных пресетов. Остальные механизмы доступны руками через регуляторы.
 PRESETS: dict[str, dict] = {
     # --- мягкие потёки: цвет сохраняется, контуры плывут ---
     "Потёк": dict(bitrate=96, sample_rate=44100, channels=1, mode="value",
                   layout="planar", block_side=6.0, noise=0.0, gain=1.0,
                   stream_cut=0.0, passes=1, jpeg_quality=94, jpeg_subsampling=0,
                   jpeg_passes=1),
-    # --- цветной мрамор: сырые байты как int16, структура рассыпается ---
-    "Мрамор": dict(bitrate=128, sample_rate=44100, channels=1, mode="raw16",
-                   layout="interleaved", jpeg_quality=92, jpeg_subsampling=0),
-    # --- кодирование в серое: интерлив при низком битрейте режет цвет ---
-    "В серое": dict(bitrate=32, sample_rate=44100, channels=1, mode="value",
-                    layout="interleaved", jpeg_quality=92, jpeg_subsampling=0),
-    # --- шум до кодека перераспределяет биты ---
-    "Зерно": dict(bitrate=48, sample_rate=22050, channels=1, mode="value",
-                  layout="interleaved", noise=6.0, jpeg_quality=86,
-                  jpeg_subsampling=2),
     # --- постеризация и дизеринг перед кодеком ---
     "Плакат": dict(bitrate=64, sample_rate=44100, layout="planar",
                    posterize=3, dither=45.0, jpeg_quality=92,
                    jpeg_subsampling=0),
-    # --- раздельные битрейты каналов: цвет разваливается послойно ---
-    "Разнослой": dict(bitrate=16, sample_rate=44100, layout="planar",
-                      mode="value", split_spread=100.0, posterize=4,
-                      dither=30.0, jpeg_quality=92, jpeg_subsampling=0),
-
-    # ============ разрушение потока и цвет ============
     # --- чёрно-белый глитч: raw16 + шум + два прохода глушат цвет ---
     "ЧБ Глитч": dict(sample_rate=44100, channels=2, bitrate=32, mode="raw16",
                      layout="interleaved", noise=8.0, passes=2,
@@ -280,7 +265,7 @@ PRESETS: dict[str, dict] = {
                       eq_60=-8.0, eq_170=-4.0, eq_3000=4.0, eq_8000=8.0,
                       jpeg_quality=92, jpeg_subsampling=0),
 
-    # ============ эквалайзер ============
+    # ---------- эквалайзер: три кривые ----------
     # --- низ поднят, верх срезан: цвет уплотняется в пятна ---
     "Бас-буст": dict(bitrate=80, sample_rate=44100, layout="planar",
                      eq_60=15.0, eq_170=12.0, eq_3000=-9.0, eq_8000=-12.0,
@@ -295,40 +280,18 @@ PRESETS: dict[str, dict] = {
                    eq_3000=12.0, eq_8000=10.0, jpeg_quality=92,
                    jpeg_subsampling=0),
 
-    # ============ форманта ============
+    # ---------- форманта ----------
     # --- оболочка спектра сдвинута вверх: цвет «сушится», растёт зерно ---
     "Формант вверх": dict(bitrate=96, sample_rate=44100, layout="planar",
                           fx_formant=55.0, jpeg_quality=92,
                           jpeg_subsampling=0),
-    # --- оболочка вниз: цвет «мокрый», переходы размазаны ---
-    "Формант вниз": dict(bitrate=96, sample_rate=44100, layout="planar",
-                         fx_formant=-55.0, jpeg_quality=92,
-                         jpeg_subsampling=0),
 
-    # ============ динамика ============
-    # --- компрессор + дисторшн: плотный контраст, как печатный оттиск ---
-    "Плотный тон": dict(bitrate=96, sample_rate=44100, layout="planar",
-                        fx_comp=90.0, fx_comp_threshold=35.0,
-                        fx_distortion=45.0, jpeg_quality=90,
-                        jpeg_subsampling=0),
-    # --- сатурация: тёплый мягкий перегруз, цвет густеет ---
-    "Лампа": dict(bitrate=96, sample_rate=44100, layout="planar",
-                  fx_saturator=65.0, jpeg_quality=92, jpeg_subsampling=0),
-
-    # ============ модуляция ============
-    # --- ринг-модуляция: интерференция полосами, «металл» ---
-    "Металл": dict(bitrate=96, sample_rate=44100, layout="planar",
-                   fx_ring=45.0, fx_ring_freq=40.0, fx_chorus=25.0,
-                   jpeg_quality=92, jpeg_subsampling=0),
-    # --- хорус: контуры двоятся с плавающей задержкой ---
-    "Двойник": dict(bitrate=96, sample_rate=44100, layout="planar",
-                    fx_chorus=85.0, fx_chorus_rate=35.0, jpeg_quality=92,
-                    jpeg_subsampling=0),
+    # ---------- модуляция ----------
     # --- фейзер: бегущие провалы в спектре, цвет плывёт ---
     "Фейзер": dict(bitrate=96, sample_rate=44100, layout="planar",
                    fx_phaser=85.0, fx_phaser_rate=25.0, jpeg_quality=92,
                    jpeg_subsampling=0),
-    # --- VHS-Like: компрессор + медленный фейзер + кривой эквалайзер ============
+    # --- VHS-Like: компрессор + медленный фейзер + кривой эквалайзер ---
     # --- плёнка с выцветшим верхом и «плывущим» цветом ---
     "VHS-Like": dict(sample_rate=22050, channels=1, bitrate=48, noise=6.0,
                      layout="interleaved", fx_formant=10.0, fx_comp=67.0,
@@ -337,7 +300,7 @@ PRESETS: dict[str, dict] = {
                      eq_1000=-8.0, eq_3000=6.0, eq_8000=-7.0,
                      jpeg_quality=86, jpeg_subsampling=2),
 
-    # ============ время ============
+    # ---------- пространство ----------
     # --- эхо: сигнал повторяется со сдвигом, двойные контуры ---
     "Эхо": dict(bitrate=80, sample_rate=44100, layout="planar",
                 fx_delay=55.0, fx_delay_time=60.0, fx_delay_feedback=55.0,
@@ -347,89 +310,23 @@ PRESETS: dict[str, dict] = {
                    fx_reverb=100.0, fx_reverb_size=100.0,
                    fx_formant=45.0, jpeg_quality=92, jpeg_subsampling=0),
 
-    # ============ комбинации ============
-    # --- поплывшая плёнка: хорус, сатурация и срезанный верх ---
-    "Плёнка": dict(bitrate=80, sample_rate=44100, layout="planar",
-                   fx_chorus=55.0, fx_chorus_rate=12.0, fx_saturator=40.0,
-                   eq_8000=-8.0, jpeg_quality=90, jpeg_subsampling=0),
+    # ---------- комбинация ----------
     # --- кислота: сатурация, широкие полосы фейзера, верх в плюс ---
     "Кислота": dict(bitrate=80, sample_rate=44100, layout="planar",
                     fx_saturator=50.0, fx_phaser=60.0, fx_phaser_rate=10.0,
                     eq_3000=8.0, eq_8000=10.0, jpeg_quality=92,
                     jpeg_subsampling=0),
 
-    # ==================== раскладки: как читается кадр ====================
-    # --- змейка: кадровые границы mp3 режут строки с разных сторон ---
-    # Битрейт низкий специально: на 64 кбит/с кодек переживает перестановку
-    # почти без потерь и разница не видна, а на 24 кбит/с у него нет выбора.
-    "Змейка": dict(bitrate=24, sample_rate=44100, layout="snake",
-                   jpeg_quality=92, jpeg_subsampling=0),
-    # --- Morton: кодек тратит биты на квадратики, а не на строки ---
-    "Мортон": dict(bitrate=16, sample_rate=44100, layout="morton",
-                   block_side=20.0, jpeg_quality=92, jpeg_subsampling=0),
-    # --- косой обход: вертикали перестают быть вертикалями в потоке ---
-    "Косой": dict(bitrate=24, sample_rate=44100, layout="skew",
-                  skew_step=12.0, jpeg_quality=92, jpeg_subsampling=0),
-    # --- чётности: горизонтальная частота удваивается, шахматная сетка ---
-    "Шахматы": dict(bitrate=24, sample_rate=44100, layout="parity",
-                    jpeg_quality=92, jpeg_subsampling=0),
-    # --- разные маршруты R/G/B: каналы читаются несогласованно ---
-    "Три маршрута": dict(bitrate=16, sample_rate=44100, layout="rgb_routes",
-                         route_r="morton", route_g="snake", route_b="skew",
-                         skew_step=14.0, block_side=18.0, jpeg_quality=92,
-                         jpeg_subsampling=0),
-    # --- смена раскладки между проходами: некоммутирующая пара ---
-    "Двойной обход": dict(bitrate=24, sample_rate=44100, layout="snake",
-                          layout_alt="columns", passes=2, jpeg_quality=90,
-                          jpeg_subsampling=0),
-
-    # ==================== спектр ====================
-    # --- фазовое стекло: фаза крутится, магнитуды и бюджет целы ---
-    "Стеклянная фаза": dict(bitrate=80, sample_rate=44100, layout="planar",
-                            fx_phase_glass=100.0, jpeg_quality=92,
-                            jpeg_subsampling=0),
-    # --- слепок: чужая фактура внутри объекта ---
-    "Слепок": dict(bitrate=64, sample_rate=44100, layout="planar",
-                   fx_snapshot=100.0, jpeg_quality=92, jpeg_subsampling=0),
-    # --- биения: цветовые полосы от сложения спектра с его сдвигом ---
-    "Биения": dict(bitrate=80, sample_rate=44100, layout="planar",
-                   fx_bin_shift=100.0, jpeg_quality=92, jpeg_subsampling=0),
-
-    # ==================== транспорт ====================
-    # --- зерновая петля: пересыпанная фактура, ровные ряды срывов ---
-    "Гранулы": dict(bitrate=64, sample_rate=44100, layout="planar",
-                    fx_grain_loop=55.0, fx_grain_size=192.0, jpeg_quality=92,
-                    jpeg_subsampling=0),
-    # --- неровный транспорт: строки «дышат», вертикали гуляют ---
-    "Неровный ход": dict(bitrate=80, sample_rate=44100, layout="planar",
-                         fx_transport=100.0, jpeg_quality=92,
-                         jpeg_subsampling=0),
-
-    # ==================== нелинейности ====================
-    # --- складки: пересветы получают структуру вместо заливки ---
-    "Складки": dict(bitrate=80, sample_rate=44100, layout="planar",
-                    fx_wavefold=40.0, jpeg_quality=92, jpeg_subsampling=0),
-    # --- магнитная память: направленные хвосты по яркости ---
-    "Магнит": dict(bitrate=80, sample_rate=44100, layout="planar",
-                   fx_hysteresis=100.0, jpeg_quality=92, jpeg_subsampling=0),
-
-    # ==================== взаимные ====================
-    # --- вокодер: цвета протекают друг в друга по кругу ---
+    # ---------- взаимные ----------
+    # --- протечка: вокодер по кругу R→G→B→R, цвета протекают ---
     "Протечка": dict(bitrate=64, sample_rate=44100, channels=2,
                      layout="planar", fx_vocoder=100.0, jpeg_quality=92,
                      jpeg_subsampling=0),
-    # --- своя свёртка: ядро — кусок этого же кадра, второй контур ---
+    # --- отражение: ядро свёртки — кусок этого же кадра, второй контур ---
     "Отражение": dict(bitrate=80, sample_rate=44100, layout="planar",
                       fx_convolution=100.0, jpeg_quality=92,
                       jpeg_subsampling=0),
-    # --- лестница масштабов: крупное и мелкое меняются деталями ---
-    "Лестница": dict(bitrate=80, sample_rate=44100, layout="planar",
-                     fx_haar=85.0, jpeg_quality=92, jpeg_subsampling=0),
-    # --- битовые этажи: младшие разряды уезжают отдельно ---
+    # --- этажи: младшие разряды уезжают отдельно от старших ---
     "Этажи": dict(bitrate=80, sample_rate=44100, layout="planar",
                   fx_bitfloor=100.0, jpeg_quality=92, jpeg_subsampling=0),
-    # --- предсказатель: ошибка предсказания уходит в mp3 ---
-    "Предсказатель": dict(bitrate=48, sample_rate=44100, layout="planar",
-                          fx_predict=100.0, fx_predict_leak=96.0,
-                          jpeg_quality=92, jpeg_subsampling=0),
 }

@@ -681,7 +681,7 @@ class App(tk.Tk):
 
         self.preview.set_placeholder(
             "Откройте изображение кнопкой «Открыть…»\n\n"
-            "Начните с пресета «Мрамор».")
+            "Начните с пресета «Потёк».")
 
     def _section(self, parent: tk.Frame, title: str, subtitle: str = "",
                  badge: tuple[str, str] | None = None,

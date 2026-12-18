@@ -87,6 +87,12 @@ def run_bytes(args: list[str], data: bytes | None = None,
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(base64.b64decode(got))
 
+    # 3. Файлы в MEMFS ffmpeg.wasm больше не нужны: это была не его зона
+    # хранения, а способ передать данные. Без уборки они копятся в wasm-памяти
+    # ядра от запуска к запуску (у Python свой tempdir, он чистится сам).
+    for a in paths:
+        _js.glitchFF.remove(a)
+
     if code != 0:
         raise FFmpegError((err or "").strip() or f"ffmpeg.wasm завершился с кодом {code}")
     return base64.b64decode(out_b64) if out_b64 else b""
