@@ -846,28 +846,26 @@ function currentSpec() {
 
 const canvas = $('#canvas');
 const ctx = canvas.getContext('2d');
-let frameCache = { processed: null, original: null, w: 0, h: 0 };
+// Каждый кадр хранит свои размеры: иначе при загрузке новой картинки
+// старый буфер результата примерялся бы к новым w×h и putImageData падал.
+let frameCache = { processed: null, original: null };
 
 function drawFrame(rgba, w, h) {
-  frameCache.processed = rgba;
-  frameCache.w = w;
-  frameCache.h = h;
+  frameCache.processed = { rgba, w, h };
   paintCanvas();
 }
 
 function drawOriginal(rgba, w, h) {
-  frameCache.original = rgba;
-  frameCache.w = w;
-  frameCache.h = h;
+  frameCache.original = { rgba, w, h };
   paintCanvas();
 }
 
 let _off = document.createElement('canvas');
 
 function paintCanvas() {
-  const src = state.compare ? frameCache.original : frameCache.processed;
-  if (!src) return;
-  const { w, h } = frameCache;
+  const frame = state.compare ? frameCache.original : frameCache.processed;
+  if (!frame) return;
+  const { rgba: src, w, h } = frame;
   _off.width = w;
   _off.height = h;
   const octx = _off.getContext('2d');
@@ -907,7 +905,8 @@ function paintCanvas() {
 
 function updateInfo(res) {
   const bits = [];
-  if (frameCache.w) bits.push(`<b>${frameCache.w}×${frameCache.h}</b>`);
+  const frame = frameCache.processed;
+  if (frame) bits.push(`<b>${frame.w}×${frame.h}</b>`);
   bits.push(`mp3 <b>${fmtBytes(res.mp3Bytes)}</b>`);
   bits.push(`Δ <b>${res.delta}</b>`);
   bits.push(`${res.ms} мс`);
@@ -938,13 +937,25 @@ async function loadImage(file) {
   try {
     const buf = await file.arrayBuffer();
     await engine.putFile('input', new Uint8Array(buf));
+    const seq = ++previewSeq;       // старые превью больше не нужны
     const meta = JSON.parse(await engine.call('prepare', PREVIEW_SIDE));
     state.hasImage = true;
     $('#empty').hidden = true;
     $('#viewport').classList.add('is-empty');
     $('#canvas').classList.remove('is-shown');
 
+    // Новый кадр: прошлый результат и сравнение сбрасываем, иначе на канвас
+    // попал бы буфер от предыдущей картинки с чужими размерами.
+    frameCache.processed = null;
+    frameCache.original = null;
+    state.compare = false;
+    $('#btn-compare').setAttribute('aria-pressed', 'false');
+    $('#btn-compare').textContent = 'Оригинал';
+    $('#viewport').classList.remove('is-compare');
+    $('#btn-export').disabled = true;
+
     const original = await engine.read('original.bin');
+    if (seq !== previewSeq) return;
     drawOriginal(original, meta.w, meta.h);
     $('#btn-export').disabled = false;
 

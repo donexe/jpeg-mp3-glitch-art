@@ -163,6 +163,23 @@ def main() -> int:
         print(f"FAIL веб-пресеты: {type(exc).__name__}: {exc}")
         fails += 1
 
+    # регресс: кадр на канвасе хранит свои w×h. Иначе при загрузке новой
+    # картинки старый буфер «результата» примеряется к новым размерам и
+    # putImageData падает с IndexSizeError (data length is not 4*width).
+    try:
+        app_js = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text(
+            encoding="utf-8")
+        assert "frameCache.processed = { rgba, w, h }" in app_js, \
+            "drawFrame не хранит размеры кадра"
+        assert "frameCache.original = { rgba, w, h }" in app_js, \
+            "drawOriginal не хранит размеры кадра"
+        assert "frameCache.w =" not in app_js, \
+            "размеры кадра пишутся в общий frameCache — буферы разъедутся"
+        print("ok   веб: размеры кадра привязаны к самому буферу")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL веб-канвас: {type(exc).__name__}: {exc}")
+        fails += 1
+
     print(f"\nFAILS: {fails}")
     return 1 if fails else 0
 
