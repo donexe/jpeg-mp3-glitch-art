@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ru" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d11">
+  <title>MP3 Glitch — ухудшение JPEG через mp3-кодек</title>
+  <meta name="description" content="Изображение → mp3-кодек → изображение. 42 пресета, 65 регуляторов, 9 раскладок потока. Всё считается в браузере: файл не покидает ваше устройство.">
+  <meta property="og:title" content="MP3 Glitch — артефакты mp3-кодека из вашей картинки">
+  <meta property="og:description" content="Пиксели → PCM → mp3 → PCM → пиксели. 42 пресета, 65 регуляторов, 9 раскладок. Работает в браузере.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/png" href="./favicon.png">
+  <link rel="stylesheet" href="./style.css">
+  <script>document.documentElement.className = 'js';</script>
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <!-- ============================================================ шапка -->
+  <header class="top">
+    <a class="brand" href="./" aria-label="MP3 Glitch — главная">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="brand-text">
+        <strong>MP3 Glitch</strong>
+        <small>изображение → mp3 → изображение</small>
+      </span>
+    </a>
+
+    <div class="top-actions">
+      <button class="btn btn-ghost btn-sm" id="btn-open" type="button">Открыть…</button>
+      <button class="btn btn-ghost btn-sm" id="btn-preset-import" type="button" title="Загрузить пресет из .json">Пресет…</button>
+      <button class="btn btn-primary" id="btn-export" type="button" disabled>Сохранить JPEG</button>
+    </div>
+  </header>
+
+  <!-- ============================================================ сцена -->
+  <main class="stage" id="stage">
+
+    <section class="viewer" aria-label="Кадр">
+      <div class="viewport" id="viewport">
+        <canvas id="canvas" width="900" height="600" aria-label="Результат обработки"></canvas>
+
+        <div class="empty" id="empty">
+          <div class="empty-card">
+            <h1>Пиксели как звук</h1>
+            <p class="lead">Картинка читается в одномерный поток, уходит в mp3-кодек и
+              возвращается обратно. Что кодек не смог удержать — то и стало артефактом:
+              потёки, мрамор, полосы, битые блоки.</p>
+
+            <div class="empty-actions">
+              <button class="dropzone" id="dropzone" type="button">
+                <span class="dz-icon" aria-hidden="true">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M3 16v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/></svg>
+                </span>
+                <span class="dz-text"><strong>Выберите изображение</strong> или перетащите сюда</span>
+                <span class="dz-note">JPEG, PNG, WebP, BMP, TIFF · файл остаётся на вашем устройстве</span>
+              </button>
+              <button class="btn btn-link" id="btn-demo" type="button">Попробовать на демо-кадре →</button>
+            </div>
+
+            <ol class="steps">
+              <li><span>1</span><div><strong>Загрузите кадр</strong><br>или возьмите демо.</div></li>
+              <li><span>2</span><div><strong>Кликните пресет</strong><br>превью пересчитается сразу.</div></li>
+              <li><span>3</span><div><strong>Докрутите ручки</strong><br>превью ждёт, пока вы её отпустите.</div></li>
+              <li><span>4</span><div><strong>Сохраните JPEG</strong><br>тот же рецепт в полном размере.</div></li>
+            </ol>
+          </div>
+        </div>
+      </div>
+
+      <div class="viewport-bar">
+        <div class="vb-left">
+          <button class="btn btn-sm" id="btn-compare" type="button" aria-pressed="false" title="Показать исходный кадр (пробел)">Оригинал</button>
+          <div class="seg" role="group" aria-label="Масштаб">
+            <button class="seg-btn is-on" id="btn-fit" type="button">Вписать</button>
+            <button class="seg-btn" id="btn-100" type="button" title="Реальный пиксель (клавиша Z)">1:1</button>
+          </div>
+        </div>
+        <div class="vb-right" id="info" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================ панель -->
+    <aside class="panel" aria-label="Настройки">
+      <div class="panel-scroll" id="panel-scroll">
+        <div id="controls"></div>
+        <p class="panel-foot" id="panel-foot">
+          Движок считается целиком в вашем браузере — изображение не покидает устройство.
+        </p>
+      </div>
+      <button class="panel-handle" id="panel-handle" type="button" aria-label="Показать или скрыть настройки"></button>
+    </aside>
+  </main>
+
+  <footer class="foot">
+    <span class="foot-status" id="status" role="status">загрузка движка…</span>
+    <span class="foot-right">
+      <a href="https://github.com/donexe/jpeg-mp3-glitch-art" target="_blank" rel="noopener">исходники и настольная версия</a>
+    </span>
+  </footer>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+  <!-- ============================================================ загрузка -->
+  <div class="boot" id="boot" role="alertdialog" aria-modal="true" aria-labelledby="boot-title">
+    <div class="boot-card">
+      <div class="boot-top">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <div>
+          <h2 id="boot-title">Собираю движок</h2>
+          <p class="boot-sub">Python, numpy, Pillow и mp3-кодек едут в браузер один раз. Дальше всё считается локально.</p>
+        </div>
+      </div>
+      <ol class="boot-steps" id="boot-steps">
+        <li class="boot-step" data-step="pyodide"><span class="bs-mark"></span><span class="bs-name">Pyodide — Python в браузере</span><span class="bs-note">~10 МБ</span></li>
+        <li class="boot-step" data-step="packages"><span class="bs-mark"></span><span class="bs-name">numpy и Pillow</span><span class="bs-note">~5 МБ</span></li>
+        <li class="boot-step" data-step="ffmpeg"><span class="bs-mark"></span><span class="bs-name">ffmpeg.wasm с libmp3lame</span><span class="bs-note">~31 МБ</span></li>
+        <li class="boot-step" data-step="engine"><span class="bs-mark"></span><span class="bs-name">движок mp3glitch</span><span class="bs-note">&lt;1 МБ</span></li>
+      </ol>
+      <div class="boot-bar" aria-hidden="true"><i id="boot-bar"></i></div>
+      <div class="boot-row">
+        <span class="boot-note" id="boot-note">Источник — jsDelivr CDN. Повторный визит берёт всё из кэша браузера.</span>
+        <button class="btn btn-sm" id="boot-hide" type="button" hidden>Свернуть, я рассмотрю интерфейс</button>
+      </div>
+      <div class="boot-err" id="boot-err" hidden></div>
+    </div>
+  </div>
+
+  <!-- ============================================================ просмотр -->
+  <div class="lightbox" id="lightbox" hidden>
+    <figure>
+      <img id="lightbox-img" alt="Результат в полном размере">
+      <figcaption>
+        <span id="lightbox-cap"></span>
+        <a id="lightbox-dl" class="btn btn-primary btn-sm" download>Скачать JPEG</a>
+        <button class="btn btn-sm btn-ghost" id="lightbox-close" type="button">Закрыть</button>
+      </figcaption>
+    </figure>
+  </div>
+
+  <!-- ============================================================ диалог -->
+  <div class="modal" id="modal" hidden>
+    <form class="modal-card" id="modal-form">
+      <h2 id="modal-title"></h2>
+      <p class="modal-text" id="modal-text"></p>
+      <input class="modal-input" id="modal-input" type="text" autocomplete="off" spellcheck="false">
+      <div class="modal-actions">
+        <button class="btn btn-sm btn-ghost" id="modal-cancel" type="button">Отмена</button>
+        <button class="btn btn-sm btn-primary" id="modal-ok" type="submit">Сохранить</button>
+      </div>
+    </form>
+  </div>
+
+  <input id="file" type="file" accept="image/*" hidden>
+  <input id="preset-file" type="file" accept=".json,application/json" hidden>
+</div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

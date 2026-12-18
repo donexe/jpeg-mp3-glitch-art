@@ -18,6 +18,51 @@ PCM → mp3 (libmp3lame, выбираемый битрейт) → PCM → JPEG. 
 над аудиопотоком до кодека: пост-эффектов поверх картинки в программе нет, их
 проще наложить отдельно в редакторе.
 
+**В браузере:** [donexe.github.io/jpeg-mp3-glitch-art](https://donexe.github.io/jpeg-mp3-glitch-art/) —
+то же приложение на том же движке. Ставить ничего не нужно: Python (Pyodide),
+numpy, Pillow и mp3-кодек подгружаются один раз, дальше всё считается на вашей
+машине, картинка не уходит в сеть.
+
+## Веб-версия (в браузере)
+
+Открывается по ссылке [donexe.github.io/jpeg-mp3-glitch-art](https://donexe.github.io/jpeg-mp3-glitch-art/).
+Это не «упрощённый онлайн-аналог», а тот же движок `mp3glitch`:
+
+- **`params.py`, `presets.py`, `engine.py`** переносятся в сайт без изменений
+  (`make_web.py`), поэтому пресеты, раскладки и эффекты совпадают с настольной
+  программой;
+- **ffmpeg.wasm** (сборка с libmp3lame) встаёт на место бинарника ffmpeg:
+  адаптер `web/ffmpeg.py` отдаёт движку тот же контракт `run_bytes(args, data)`;
+- **Pyodide** (Python в браузере) с numpy и Pillow исполняет тот же движок;
+  интерфейс общается с ним через Web Worker, поэтому страница не подвисает.
+
+Что это значит на практике:
+
+- **Совпадение с настольной версией** — байт в байт по входу и PCM; выходной
+  кадр совпадает с точностью до округления libmp3lame (wasm-сборка ffmpeg 5.1.4
+  против системной 6.1.1: расхождение ≤1 уровня на 0.003 % пикселей). На глаз
+  неотличимо.
+- **Первый заход** скачивает ~45 МБ с jsDelivr CDN (Pyodide ~10 МБ, numpy и
+  Pillow ~5 МБ, ffmpeg.wasm ~31 МБ). Дальше всё из кэша браузера и работает без
+  сети; фото и пресеты никуда не загружаются.
+- **Свои пресеты** в браузере хранятся в `localStorage` и скачиваются тем же
+  `.json`, что и в настольной версии, — файлы взаимозаменяемы. Кнопка
+  «Загрузить пресет» в настольной программе съест файл из браузера, и наоборот.
+- **Сборка** — `python make_web.py` (кладёт сайт в `web/site/`), выкладка —
+  GitHub Actions (`.github/workflows/pages.yml`) на каждый пуш в `main`.
+
+Локальный запуск веб-версии:
+
+```bash
+python make_web.py
+cd web/site && python -m http.server 8777
+# откройте http://127.0.0.1:8777/
+```
+
+Сайту нужен http (не `file://`): он использует модульные воркеры. Свой путь к
+Pyodide и ffmpeg.wasm (зеркало или локальная папка `vendor/`) задаётся в
+`web/config.js`.
+
 ## Скачать готовую сборку (Windows)
 
 Ничего устанавливать не нужно — ни Python, ни ffmpeg. Всё уже внутри архива.
@@ -289,8 +334,16 @@ make_icon.py        рисует assets/icon.ico (иконка exe и релиз
 make_presets_preview.py  собирает docs/presets.jpg на image.jpg
 make_fx_preview.py  собирает docs/fx.png: до/после для каждого механизма
 make_release.py     сборка портативного zip (exe + ffmpeg + доки)
+make_web.py         сборка веб-версии в web/site/ (для GitHub Pages и локально)
+web/                веб-версия: интерфейс, воркер, адаптер ffmpeg.wasm, шрифты
+  app.js            логика интерфейса (повторяет gui.py)
+  worker.js         Pyodide + ffmpeg.wasm в Web Worker
+  glitchapp.py      шим: info/preview/export внутри Pyodide
+  ffmpeg.py         адаптер run_bytes() поверх ffmpeg.wasm (замена mp3glitch/ffmpeg.py)
+  config.js         пути к Pyodide и ffmpeg.wasm (CDN или своё зеркало)
+  site/             собранный сайт (создаётся make_web.py, в git не лежит)
 tests/smoke.py      дымовой тест: все пресеты, раскладки, JPEG-энкодер
-.github/workflows/  CI: tests.yml (тесты) и release.yml (релизы)
+.github/workflows/  CI: tests.yml (тесты), release.yml (релизы), pages.yml (сайт)
 EFFECTS.md          каталог эффектов и регуляторов
 image.jpg           картинка, на которой собираются примеры для README
 LICENSE             MIT

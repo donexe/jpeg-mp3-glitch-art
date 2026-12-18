@@ -1,0 +1,61 @@
+name: pages
+
+# Собирает веб-версию (make_web.py) и выкладывает её на GitHub Pages:
+# https://donexe.github.io/jpeg-mp3-glitch-art/
+#
+# Наружу уходит только статика: интерфейс, исходники движка и шрифты.
+# Python, numpy, Pillow и mp3-кодек браузер пользователя тянет сам
+# с jsDelivr CDN (см. web/config.js) — поэтому сайт весит меньше мегабайта.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "mp3glitch/**"
+      - "make_web.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Одна выкладка за раз; свежий пуш отменяет незавершённую.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Собрать сайт
+        run: python make_web.py
+
+      - name: Настроить Pages
+        uses: actions/configure-pages@v6
+
+      - name: Загрузить артефакт сайта
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/site
+          include-hidden-files: true   # .nojekyll
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Опубликовать на Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
