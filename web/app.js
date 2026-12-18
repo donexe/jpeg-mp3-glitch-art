@@ -624,12 +624,29 @@ function adjustBitrate() {
 
 /* ------------------------------------------------ применение параметров --- */
 
-function applyParams(dict, { keepHighlight = false } = {}) {
+/* Пресет — это словарь части параметров поверх ЗНАЧЕНИЙ ПО УМОЛЧАНИЮ,
+   как в настольной программе: {**Params(), **preset}. Не «поверх текущих
+   ползунков»: иначе эффекты прошлого пресета остались бы включёнными и
+   наложились бы на новый. */
+function presetBase() {
+  const defaults = state.info.defaults;
+  const base = {};
   for (const sec of SECTIONS) {
     for (const item of sec.items || []) {
       if (!item.key) continue;
-      if (dict[item.key] === undefined) continue;
-      state.values[item.key] = item.unitScale ? dict[item.key] * item.unitScale : dict[item.key];
+      if (defaults[item.key] !== undefined) base[item.key] = defaults[item.key];
+    }
+  }
+  return base;
+}
+
+function applyParams(dict, { keepHighlight = false } = {}) {
+  const merged = { ...presetBase(), ...(dict || {}) };
+  for (const sec of SECTIONS) {
+    for (const item of sec.items || []) {
+      if (!item.key) continue;
+      if (merged[item.key] === undefined) continue;
+      state.values[item.key] = item.unitScale ? merged[item.key] * item.unitScale : merged[item.key];
       syncControl(item.key);
     }
   }
@@ -738,6 +755,7 @@ function importPresetFile(file) {
       const meta = JSON.parse(String(reader.result));
       const raw = meta && typeof meta.params === 'object' && meta.params ? meta.params : meta;
       if (!raw || typeof raw !== 'object') throw new Error('в файле нет параметров');
+      // как presets.load_preset: чужие ключи игнорируются, остальное — из умолчаний
       const known = state.info.defaults;
       const params = {};
       for (const k of Object.keys(known)) {
@@ -746,7 +764,7 @@ function importPresetFile(file) {
       applyParams(params);
       const name = (meta && typeof meta.name === 'string' && meta.name) || file.name.replace(/\.json$/i, '');
       if (meta && typeof meta.name === 'string' && meta.name) {
-        // пришедший извне пресет кладём и в «свои»
+        // пришедший извне пресет кладём и в «свои»; карта полная (умолчания + файл)
         const idx = state.userPresets.findIndex(p => p.name === name);
         const item = { name, params: currentSpec() };
         if (idx >= 0) state.userPresets[idx] = item; else state.userPresets.push(item);

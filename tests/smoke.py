@@ -127,6 +127,42 @@ def main() -> int:
         print(f"FAIL пресеты: {type(exc).__name__}: {exc}")
         fails += 1
 
+    # регресс: пресет — это {умолчания + его поля}, а не заплатка поверх
+    # прошлых значений. Иначе эффекты одного пресета остаются в другом.
+    try:
+        def _preset(name: str) -> Params:
+            return Params(**{**Params().to_dict(), **PRESETS[name]}).validated()
+
+        dense = _preset("Плотный тон")
+        leak = _preset("Потёк")
+        assert dense.fx_comp == 90.0 and dense.fx_distortion == 45.0
+        assert leak.fx_comp == 0.0 and leak.fx_distortion == 0.0, leak
+        # движок без состояния: тот же пресет после другого даёт тот же кадр
+        first, _, _ = engine.run_pipeline(rgb, dense)
+        engine.run_pipeline(rgb, leak)
+        second, _, _ = engine.run_pipeline(rgb, _preset("Плотный тон"))
+        assert np.array_equal(first, second), "кадр зависит от прошлого пресета"
+        print("ok   пресеты: применяются от умолчаний, движок без состояния")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL пресеты от умолчаний: {type(exc).__name__}: {exc}")
+        fails += 1
+
+    # то же самое в веб-версии: applyParams обязан начинать с умолчаний
+    # (state.info.defaults), а не с текущих values
+    try:
+        app_js = (Path(__file__).resolve().parent.parent / "web" / "app.js").read_text(
+            encoding="utf-8")
+        body = app_js.split("function applyParams", 1)[1].split(
+            "function applyPreset", 1)[0]
+        assert "...presetBase(), ..." in body, \
+            "applyParams не откатывается к умолчаниям"
+        assert "if (dict[item.key] === undefined) continue;" not in body, \
+            "applyParams накладывает пресет поверх текущих ползунков"
+        print("ok   веб: пресет накладывается на умолчания")
+    except Exception as exc:  # noqa: BLE001
+        print(f"FAIL веб-пресеты: {type(exc).__name__}: {exc}")
+        fails += 1
+
     print(f"\nFAILS: {fails}")
     return 1 if fails else 0
 
